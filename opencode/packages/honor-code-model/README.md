@@ -1,7 +1,7 @@
 # opencode-honor-code-model
 
 OpenCode plugin: on child `session.created`, `switchModel` to the model from
-that agent’s frontmatter / config so subagents do not inherit the parent model.
+that agent’s frontmatter (or the top-level agents map in opencode.json) so subagents do not inherit the parent model.
 
 ## Install
 

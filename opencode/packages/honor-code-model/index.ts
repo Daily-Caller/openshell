@@ -43,7 +43,14 @@ function agentModel(agent: unknown): NormalizedModel | undefined {
 	if (!agent || typeof agent !== "object") return undefined
 	const root = agent as Record<string, unknown>
 	const info = (root.data as Record<string, unknown> | undefined) ?? root
-	const model = info.model
+
+	// Try common locations: model, modelID, or nested under config/settings
+	const model =
+		info.model ??
+		info.modelID ??
+		(info.config as Record<string, unknown> | undefined)?.model ??
+		(info.settings as Record<string, unknown> | undefined)?.model
+
 	if (!model) return undefined
 	return normalizeModel(
 		model as string | { providerID: string; modelID?: string; id?: string; variant?: string },
@@ -96,7 +103,20 @@ export default Plugin.define({
 						}
 
 						const agentResp = await ctx.agent.get({ agentID: resolvedAgent })
-						const desired = agentModel(agentResp)
+						if (LOG) console.log("[honor-code-model] agent.get raw", JSON.stringify(agentResp))
+						let desired = agentModel(agentResp)
+
+						// Fallback: read from top-level config agents map (opencode.json)
+						if (!desired || !desired.id || !desired.providerID) {
+							try {
+								const cfg: any = await (ctx as any).config?.get?.()
+								const agentEntry = cfg?.agents?.[resolvedAgent]
+								if (agentEntry?.model) {
+									desired = normalizeModel(agentEntry.model)
+								}
+							} catch {}
+						}
+
 						if (!desired || !desired.id || !desired.providerID) {
 							log("skip: agent has no model", { agent: resolvedAgent })
 							continue

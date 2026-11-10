@@ -29,7 +29,24 @@ if (!(await hasOpenshell())) {
 	Deno.exit(1);
 }
 
-export async function createSandbox(path, name) {
+let absolutePath;
+try {
+	absolutePath = await Deno.realPath(pathArg);
+	const info = await Deno.stat(absolutePath);
+	if (!info.isDirectory) {
+		console.error(`Path is not a directory: ${pathArg}`);
+		Deno.exit(1);
+	}
+} catch (e) {
+	if (e instanceof Deno.errors.NotFound) {
+		console.error(`Path does not exist: ${pathArg}`);
+	} else {
+		console.error(e instanceof Error ? e.message : String(e));
+	}
+	Deno.exit(1);
+}
+
+export async function createSandbox(absolutePath, name) {
 	let config;
 	try {
 		const text = await Deno.readTextFile("driver-config.json");
@@ -44,17 +61,23 @@ export async function createSandbox(path, name) {
 
 	config.docker.mounts.push({
 		type: "bind",
-		source: path,
+		source: absolutePath,
 		target: `/sandbox/${name}`,
 		read_only: false,
 	});
 
-	config.docker.mounts.push({
-		type: "bind",
-		source: `${path}/.git`,
-		target: `/sandbox/${name}/.git`,
-		read_only: true,
-	});
+	// Only mount .git if it exists (avoids bind errors on fresh clones or non-git dirs)
+	try {
+		await Deno.stat(`${absolutePath}/.git`);
+		config.docker.mounts.push({
+			type: "bind",
+			source: `${absolutePath}/.git`,
+			target: `/sandbox/${name}/.git`,
+			read_only: true,
+		});
+	} catch {
+		// .git absent — skip the mount
+	}
 
 	// OpenCode config: do NOT bind-mount the whole host opencode/ directory over
 	// /sandbox/.config/opencode/. That path is created in the image as a
@@ -68,6 +91,9 @@ export async function createSandbox(path, name) {
 	// .gitignore, .git). Missing ones (e.g. skills, prompts, optional .git)
 	// are skipped. Host-only mutable state (service.json, cli.json) is never
 	// mounted so the image's writable layer stays usable.
+	//
+	// opencode.json is gitignored; prefer local file, else the tracked example
+	// mounted as opencode.json so the container always has a config.
 	const opencodeHost = join(dirname(fromFileUrl(import.meta.url)), "opencode");
 	const opencodeTarget = "/sandbox/.config/opencode";
 	const opencodeStatic = [
@@ -78,7 +104,6 @@ export async function createSandbox(path, name) {
 		"prompts",
 		"instructions",
 		"packages",
-		"opencode.json",
 		"cli.json",
 		".gitignore",
 		".git", // submodule gitdir pointer, if present
@@ -98,6 +123,61 @@ export async function createSandbox(path, name) {
 			target: `${opencodeTarget}/${item}`,
 			read_only: true,
 		});
+	}
+	{
+		const localCfg = join(opencodeHost, "opencode.json");
+		const exampleCfg = join(opencodeHost, "opencode.json.example");
+		let cfgSource = null;
+		try {
+			await Deno.stat(localCfg);
+			cfgSource = localCfg;
+		} catch (e) {
+			if (!(e instanceof Deno.errors.NotFound)) throw e;
+			try {
+				await Deno.stat(exampleCfg);
+				cfgSource = exampleCfg;
+			} catch (e2) {
+				if (!(e2 instanceof Deno.errors.NotFound)) throw e2;
+			}
+		}
+		if (cfgSource) {
+			config.docker.mounts.push({
+				type: "bind",
+				source: cfgSource,
+				target: `${opencodeTarget}/opencode.json`,
+				read_only: true,
+			});
+		}
+	}
+
+	// Discovery surface (agents + instructions) at every path OpenCode merges:
+	//   ~/.config/opencode/     (already mounted above via opencodeStatic)
+	//   /sandbox/<project>/.opencode/   (cwd when user runs opencode in the project)
+	//   /sandbox/.opencode/             (home-root discovery; must match mounts,
+	//                                   not a stale image bake)
+	// Do not mount packages/ or opencode.json under project/.opencode — that
+	// double-loads plugins ("failed, local" duplicates).
+	const discoveryItems = ["agents", "instructions"];
+	const discoveryTargets = [
+		`/sandbox/${name}/.opencode`,
+		"/sandbox/.opencode",
+	];
+	for (const targetRoot of discoveryTargets) {
+		for (const item of discoveryItems) {
+			const source = join(opencodeHost, item);
+			try {
+				await Deno.stat(source);
+			} catch (e) {
+				if (e instanceof Deno.errors.NotFound) continue;
+				throw e;
+			}
+			config.docker.mounts.push({
+				type: "bind",
+				source,
+				target: `${targetRoot}/${item}`,
+				read_only: true,
+			});
+		}
 	}
 
 	const jsonString = JSON.stringify(config);
@@ -151,7 +231,36 @@ export async function createSandbox(path, name) {
 	});
 
 	const { code } = await cmd.output();
-	return code;
+	if (code !== 0) return code;
+
+	// OpenCode's background service resolves `{env:MODEL_*}` / `{env:KEY_*}` from
+	// its own process environment. Openshell injects those only into exec/connect
+	// sessions, not the container init process — so if the service is first
+	// started without them, every agent model in opencode.json is skipped as
+	// invalid and custom agents look missing. Warm-start it once from an exec
+	// session so it inherits user-env.
+	const warm = await new Deno.Command("openshell", {
+		args: [
+			"sandbox",
+			"exec",
+			name,
+			"--",
+			"bash",
+			"-lc",
+			"opencode service stop >/dev/null 2>&1 || true; opencode service start",
+		],
+		stdin: "null",
+		stdout: "inherit",
+		stderr: "inherit",
+	}).output();
+	if (warm.code !== 0) {
+		console.error(
+			`Warning: could not warm-start OpenCode service in sandbox "${name}" (exit ${warm.code}). ` +
+				`Inside the sandbox run: opencode service restart`,
+		);
+	}
+
+	return 0;
 }
 
 export async function sandboxExists(name) {
@@ -189,7 +298,7 @@ try {
 }
 
 try {
-	const code = await createSandbox(pathArg, name);
+	const code = await createSandbox(absolutePath, name);
 	Deno.exit(code);
 } catch (e) {
 	console.error(e instanceof Error ? e.message : String(e));

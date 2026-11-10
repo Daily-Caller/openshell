@@ -183,6 +183,13 @@ ENV PATH="/sandbox/.venv/bin:/usr/local/bin:/usr/bin:/bin" \
 # Default sandbox network / filesystem policy
 COPY policy.yaml /etc/openshell/policy.yaml
 
+# Ensure the sandbox boundary channel directory exists so the openshell
+# runtime can write bootstrap.json and sockets during container creation.
+# The runtime (outside) populates this; the image only needs the path.
+RUN mkdir -p /.openshell/channel/sandbox && \
+    chown -R supervisor:supervisor /.openshell && \
+    chmod 775 /.openshell /.openshell/channel /.openshell/channel/sandbox
+
 # Copy custom skills into the image.
 # To add a skill, create a subdirectory under sandboxes/base/skills/
 # with a SKILL.md file (and any supporting files). It will be installed into
@@ -190,6 +197,17 @@ COPY policy.yaml /etc/openshell/policy.yaml
 COPY skills/ /sandbox/.agents/skills/
 
 RUN git config --global --add safe.directory "*"
+
+# Placeholder only under /sandbox/.opencode/. Live agents/instructions are
+# bind-mounted at create time (see sandbox.js) onto:
+#   /sandbox/.config/opencode/{agents,instructions}
+#   /sandbox/<project>/.opencode/{agents,instructions}
+#   /sandbox/.opencode/{agents,instructions}
+# Baking agent markdown into the image freezes a third tree that drifts from
+# the mounts and confuses OpenCode multi-directory discovery (smoke found
+# stale manager.md under /sandbox/.opencode/agents).
+RUN mkdir -p /sandbox/.opencode/agents /sandbox/.opencode/instructions && \
+    chown -R sandbox:sandbox /sandbox/.opencode
 
 # Set up sandbox user home directory
 RUN mkdir -p /sandbox/.config/opencode /sandbox/.claude/skills && \

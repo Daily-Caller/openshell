@@ -26,6 +26,5 @@ __pycache__/
 # Dependencies
 node_modules/
 
-# Local secrets / models
-.env
-.env.local
+# Local config (copy from opencode.json.example)
+opencode.json

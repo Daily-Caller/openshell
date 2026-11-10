@@ -1,10 +1,11 @@
 /**
  * agent-bus — shared blackboard for Manager / plan / explore / code.
  *
- * Storage is process-global (OpenCode plugin storage), keyed once per workspace
- * as a BoardRegistry (current + named boards). Every bus_* op loads the registry
- * and resolves against getCurrentBoard(registry). Legacy bare Board payloads
- * parse as boards.default. bus_use / bus_plan_set(project) switch current board.
+ * Storage (v2): per-board keys under OpenCode plugin storage
+ *   agent-bus/v2/meta + agent-bus/v2/boards/<id>
+ * Legacy single-blob agent-bus/board migrates on first read.
+ * Every bus_* op loads the registry and resolves against getCurrentBoard.
+ * bus_use / bus_plan_set(project) switch current board.
  */
 import { Plugin } from "@opencode/plugin"
 import {
@@ -16,9 +17,7 @@ import {
   getFact,
   getTask,
   listTasks,
-  parseRegistry,
   putFact,
-  registryToJson,
   renderBoardList,
   renderHandoff,
   renderStatus,
@@ -33,39 +32,64 @@ import {
   type TaskAgent,
   type TaskStatus,
 } from "./lib/blackboard.ts"
-
-const STORAGE_KEY = "agent-bus/board"
+import {
+  loadRegistryV2,
+  saveRegistryV2,
+  type PluginStorage,
+} from "./lib/board-storage.ts"
 
 function actorFrom(context: { agent?: string }): string {
   return context.agent ?? "unknown"
 }
 
-async function loadRegistry(ctx: {
-  storage: { get: (k: string) => Promise<unknown> }
-}): Promise<BoardRegistry> {
-  return parseRegistry(await ctx.storage.get(STORAGE_KEY))
+type StorageCtx = { storage: PluginStorage }
+
+/**
+ * Serialize full load→mutate→save transactions in this process.
+ * Per-board keys stop sibling boards from clobbering each other; this lock
+ * still serializes same-board concurrent tool calls in one process.
+ */
+let storageChain: Promise<unknown> = Promise.resolve()
+
+function withStorageLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = storageChain.then(fn, fn)
+  storageChain = run.then(
+    () => undefined,
+    () => undefined,
+  )
+  return run
 }
 
-async function saveRegistry(
-  ctx: { storage: { set: (k: string, v: unknown) => Promise<void> } },
-  registry: BoardRegistry,
-): Promise<void> {
-  await ctx.storage.set(STORAGE_KEY, registryToJson(registry) as never)
+async function loadRegistry(ctx: StorageCtx): Promise<BoardRegistry> {
+  return loadRegistryV2(ctx.storage)
 }
 
-/** Current board from storage (creates default if missing). */
-async function load(ctx: {
-  storage: { get: (k: string) => Promise<unknown> }
-}): Promise<{ registry: BoardRegistry; board: Board }> {
+/** Read-only snapshot (no lock held across caller work). */
+async function load(ctx: StorageCtx): Promise<{ registry: BoardRegistry; board: Board }> {
   const registry = await loadRegistry(ctx)
   return { registry, board: getCurrentBoard(registry) }
 }
 
-async function save(
-  ctx: { storage: { set: (k: string, v: unknown) => Promise<void> } },
-  registry: BoardRegistry,
-): Promise<void> {
-  await saveRegistry(ctx, registry)
+/**
+ * Atomic bus mutation: load, run fn, save dirty boards under one lock.
+ * Only current + newly created board blobs are written (meta always).
+ */
+async function mutateBoard<T>(
+  ctx: StorageCtx,
+  fn: (registry: BoardRegistry, board: Board) => Promise<T> | T,
+): Promise<T> {
+  return withStorageLock(async () => {
+    const registry = await loadRegistry(ctx)
+    const beforeIds = new Set(Object.keys(registry.boards))
+    const board = getCurrentBoard(registry)
+    const result = await fn(registry, board)
+    const dirty = new Set<string>([registry.current])
+    for (const id of Object.keys(registry.boards)) {
+      if (!beforeIds.has(id)) dirty.add(id)
+    }
+    await saveRegistryV2(ctx.storage, registry, dirty)
+    return result
+  })
 }
 
 function ok(text: string) {
@@ -75,6 +99,25 @@ function ok(text: string) {
 function err(e: unknown) {
   const msg = e instanceof Error ? e.message : String(e)
   return { content: `Error: ${msg}` }
+}
+
+/** Best-effort agent id from a session context-hook event (OpenCode shapes vary). */
+function agentFromContextEvent(event: unknown): string | undefined {
+  if (!event || typeof event !== "object") return undefined
+  const e = event as Record<string, unknown>
+  const bags: Record<string, unknown>[] = [e]
+  for (const key of ["data", "properties", "session", "info"] as const) {
+    const v = e[key]
+    if (v && typeof v === "object") bags.push(v as Record<string, unknown>)
+  }
+  for (const bag of bags) {
+    const agent =
+      (typeof bag.agent === "string" && bag.agent) ||
+      (typeof bag.agentID === "string" && bag.agentID) ||
+      (typeof bag.agentId === "string" && bag.agentId)
+    if (agent) return agent
+  }
+  return undefined
 }
 
 const EMPTY_SCHEMA = {
@@ -146,14 +189,14 @@ export default Plugin.define({
         options: { codemode: true },
         execute: async (input, context) => {
           try {
-            const registry = await loadRegistry(ctx)
             const body = input as { board: string; create?: boolean }
-            const board = switchBoard(registry, body.board, {
-              create: body.create,
-              actor: actorFrom(context),
+            return await mutateBoard(ctx, async (registry) => {
+              const board = switchBoard(registry, body.board, {
+                create: body.create,
+                actor: actorFrom(context),
+              })
+              return ok(renderStatus(board, registry.current))
             })
-            await save(ctx, registry)
-            return ok(renderStatus(board, registry.current))
           } catch (e) {
             return err(e)
           }
@@ -258,7 +301,6 @@ export default Plugin.define({
         options: { codemode: true },
         execute: async (input, context) => {
           try {
-            const registry = await loadRegistry(ctx)
             const body = input as {
               goal: string
               project?: string
@@ -275,12 +317,13 @@ export default Plugin.define({
                 inputs?: string
               }>
             }
-            const board = setPlanOnRegistry(registry, {
-              ...body,
-              actor: actorFrom(context),
+            return await mutateBoard(ctx, async (registry) => {
+              const board = setPlanOnRegistry(registry, {
+                ...body,
+                actor: actorFrom(context),
+              })
+              return ok(renderStatus(board, registry.current))
             })
-            await save(ctx, registry)
-            return ok(renderStatus(board, registry.current))
           } catch (e) {
             return err(e)
           }
@@ -381,22 +424,22 @@ export default Plugin.define({
         options: { codemode: true },
         execute: async (input, context) => {
           try {
-            const { registry, board } = await load(ctx)
-            const task = upsertTask(board, {
-              ...(input as {
-                id?: string
-                title: string
-                agent: TaskAgent
-                goal: string
-                status?: TaskStatus
-                constraints?: string
-                acceptance?: string
-                inputs?: string
-              }),
-              actor: actorFrom(context),
+            return await mutateBoard(ctx, async (_registry, board) => {
+              const task = upsertTask(board, {
+                ...(input as {
+                  id?: string
+                  title: string
+                  agent: TaskAgent
+                  goal: string
+                  status?: TaskStatus
+                  constraints?: string
+                  acceptance?: string
+                  inputs?: string
+                }),
+                actor: actorFrom(context),
+              })
+              return ok(renderTask(task))
             })
-            await save(ctx, registry)
-            return ok(renderTask(task))
           } catch (e) {
             return err(e)
           }
@@ -431,24 +474,24 @@ export default Plugin.define({
         options: { codemode: true },
         execute: async (input, context) => {
           try {
-            const { registry, board } = await load(ctx)
-            const task = updateTask(board, {
-              ...(input as {
-                id: string
-                status?: TaskStatus
-                result_summary?: string
-                failure_signature?: string
-                blocked_reason?: string
-                title?: string
-                goal?: string
-                constraints?: string
-                acceptance?: string
-                inputs?: string
-              }),
-              actor: actorFrom(context),
+            return await mutateBoard(ctx, async (_registry, board) => {
+              const task = updateTask(board, {
+                ...(input as {
+                  id: string
+                  status?: TaskStatus
+                  result_summary?: string
+                  failure_signature?: string
+                  blocked_reason?: string
+                  title?: string
+                  goal?: string
+                  constraints?: string
+                  acceptance?: string
+                  inputs?: string
+                }),
+                actor: actorFrom(context),
+              })
+              return ok(renderTask(task))
             })
-            await save(ctx, registry)
-            return ok(renderTask(task))
           } catch (e) {
             return err(e)
           }
@@ -472,16 +515,16 @@ export default Plugin.define({
         options: { codemode: true },
         execute: async (input, context) => {
           try {
-            const { registry, board } = await load(ctx)
             const body = input as { key: string; value: string; task_id?: string }
-            const fact = putFact(board, {
-              key: body.key,
-              value: body.value,
-              task_id: body.task_id,
-              source_agent: actorFrom(context),
+            return await mutateBoard(ctx, async (_registry, board) => {
+              const fact = putFact(board, {
+                key: body.key,
+                value: body.value,
+                task_id: body.task_id,
+                source_agent: actorFrom(context),
+              })
+              return ok(`fact ${fact.key} stored`)
             })
-            await save(ctx, registry)
-            return ok(`fact ${fact.key} stored`)
           } catch (e) {
             return err(e)
           }
@@ -554,18 +597,18 @@ export default Plugin.define({
         options: { codemode: true },
         execute: async (input, context) => {
           try {
-            const { registry, board } = await load(ctx)
-            const art = addArtifact(board, {
-              ...(input as {
-                path: string
-                kind?: string
-                task_id?: string
-                notes?: string
-              }),
-              actor: actorFrom(context),
+            return await mutateBoard(ctx, async (_registry, board) => {
+              const art = addArtifact(board, {
+                ...(input as {
+                  path: string
+                  kind?: string
+                  task_id?: string
+                  notes?: string
+                }),
+                actor: actorFrom(context),
+              })
+              return ok(`${art.id} recorded: ${art.path}`)
             })
-            await save(ctx, registry)
-            return ok(`${art.id} recorded: ${art.path}`)
           } catch (e) {
             return err(e)
           }
@@ -574,8 +617,11 @@ export default Plugin.define({
 
       editor.add({
         name: "bus_handoff",
-        description:
-          "Build a short spawn prompt for a task_id: includes task fields, related facts/artifacts, and finish instructions. Manager should pass this (or task_id alone) to subagents instead of multi-page dumps.",
+        description: [
+          "Build the spawn prompt for a task_id (goal, agent, acceptance, evidence rules).",
+          "Manager MUST then call the subagent tool with agent=<handoff agent> and prompt=<full handoff text>.",
+          "bus_handoff alone does not start plan/explore/code.",
+        ].join(" "),
         input: {
           type: "object",
           properties: { id: { type: "string" } },
@@ -616,13 +662,13 @@ export default Plugin.define({
         description: "Prune current board to ~30 newest + important items per category. Saves result.",
         input: EMPTY_SCHEMA,
         options: { codemode: true },
-        execute: async (input, context) => {
+        execute: async (_input, _context) => {
           try {
-            const { registry, board } = await load(ctx)
-            const id = registry.current
-            pruneBoard(board, 30)
-            await save(ctx, registry)
-            return ok(`Board pruned: ${id}`)
+            return await mutateBoard(ctx, async (registry, board) => {
+              const id = registry.current
+              pruneBoard(board, 30)
+              return ok(`Board pruned: ${id}`)
+            })
           } catch (e) {
             return err(e)
           }
@@ -653,11 +699,11 @@ export default Plugin.define({
             if (!(input as { confirm: boolean }).confirm) {
               return ok("Error: confirm must be true")
             }
-            const { registry, board } = await load(ctx)
-            const id = registry.current
-            clearBoard(board, actorFrom(context))
-            await save(ctx, registry)
-            return ok(`Board cleared: ${id}`)
+            return await mutateBoard(ctx, async (registry, board) => {
+              const id = registry.current
+              clearBoard(board, actorFrom(context))
+              return ok(`Board cleared: ${id}`)
+            })
           } catch (e) {
             return err(e)
           }
@@ -665,7 +711,8 @@ export default Plugin.define({
       })
     })
 
-let lastPlanVer = 0, lastFactCount = 0, lastOpenCount = 0
+    let lastPlanVer = 0, lastFactCount = 0, lastOpenCount = 0
+    let hookEmitted = false
     const contextHook = await ctx.session.hook("context", async (event) => {
       try {
         const { registry, board } = await load(ctx)
@@ -673,21 +720,31 @@ let lastPlanVer = 0, lastFactCount = 0, lastOpenCount = 0
         if (!board.plan && open.length === 0) return
         const ver = board.plan ? board.plan.version : 0
         const fc = board.facts.length, oc = open.length
+        // Prefer agent id from the hook event when present (shape varies by OpenCode version).
+        const agentId = agentFromContextEvent(event)
+        const isWorker =
+          agentId === "code" ||
+          agentId === "explore" ||
+          agentId === "plan"
         if (ver === lastPlanVer && fc === lastFactCount && oc === lastOpenCount) {
-          event.system.push({ type: "text", text: `delta: v${ver} f=${fc} t=${oc} (no change)` })
+          if (hookEmitted) return
+          event.system.push({ type: "text", text: `bus v${ver} f=${fc} t=${oc}` })
         } else {
-          event.system.push({
-            type: "text",
-            text: [
-              "Shared agent blackboard (source of truth across Manager and subagents):",
-              renderStatus(board, registry.current),
-              "",
-              "Ops use the current board. bus_list / bus_use switch boards; bus_plan_set project= creates/selects a board; bus_clear wipes current only.",
-              "Prefer bus_handoff(task_id) when spawning. Do not rewrite the whole plan without supersede_reason. Do not rely on parent session transcripts for shared state. Every subagent MUST end with bus_task_update (done|blocked) — the mandatory termination ritual.",
-              "Hybrid memory model: operational blackboard (live facts/artifacts) + MemPalace (long-term semantic recall via wings).",
-            ].join("\n"),
-          })
+          const header = `bus board=${registry.current} v${ver} facts=${fc} open=${oc}`
+          const next = open[0]
+          const nextHint = next
+            ? ` next=${next.id}/${next.agent}`
+            : ""
+          // Workers finish on bus; Manager must call the subagent tool (not bus-only).
+          const guidance = isWorker
+            ? "Worker: load task via bus_task_get; use bus_* for board state; end with bus_task_update done|blocked + result_summary. No further subagents."
+            : `Manager: for each open task call bus_handoff then tool subagent(agent=<task.agent>, prompt=handoff). bus_* does not run plan/explore/code.${nextHint}`
+          const text = hookEmitted
+            ? `bus v${ver} f=${fc} t=${oc}${nextHint}`
+            : `${header}\n${guidance}`
+          event.system.push({ type: "text", text })
           lastPlanVer = ver; lastFactCount = fc; lastOpenCount = oc
+          hookEmitted = true
         }
       } catch (e) {
         console.warn("[agent-bus] context hook failed:", e)

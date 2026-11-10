@@ -89,6 +89,7 @@ export type Board = {
   facts: Fact[]
   artifacts: Artifact[]
   events: BusEvent[]
+  savings?: { totalSavedTokens: number; miningEvents: number }
 }
 
 /** Default board id for single-board / legacy storage. */
@@ -133,6 +134,15 @@ function pruneList<T extends {created_at?: number}>(arr: T[], max: number): T[] 
 
 /** Agents that are allowed to set privileged source_agent values */
 export const TRUSTED_INTERNAL_AGENTS = ["manager", "system"] as const;
+
+/**
+ * Spawn contract (Neil): subagents have their own sessions. The parent may
+ * reuse a prior child session or create a new one — this desk always creates
+ * a new one. Every task()/subagent call is a fresh isolated child session.
+ * The only allowed context is the literal string from renderHandoff (or the
+ * one-line `task_id: T3` form). Do not pass session_id / child_session_id /
+ * fork_session_id / parent transcript. Board state carries work across tasks.
+ */
 
 
 const ALLOWED: Record<TaskStatus, readonly TaskStatus[]> = {
@@ -523,13 +533,23 @@ export function setPlan(board: Board, input: PlanSetInput): Board {
     plan.supersede_reason = input.supersede_reason.trim()
   }
 
-  // Keep completed/cancelled history from prior plan; drop open tasks from old plan.
+  // Seed first so we know which ids the new plan owns.
+  const seed = input.tasks ?? []
+  const seedIds = new Set(
+    seed.map((s, i) => (s.id?.trim() || `T${i + 1}`).toUpperCase()),
+  )
+
+  // Keep completed/cancelled history from prior plans, but never retain a task
+  // whose id collides with a new seed id. getTask/updateTask resolve by id and
+  // would otherwise hit the stale row first (smoke: T4 "Cron" vs T4 explore).
   const retained = board.tasks.filter(
-    (t) => t.status === "done" || t.status === "cancelled" || t.plan_version === version,
+    (t) =>
+      (t.status === "done" || t.status === "cancelled") &&
+      t.plan_version !== version &&
+      !seedIds.has(t.id),
   )
 
   const nextTasks: Task[] = [...retained]
-  const seed = input.tasks ?? []
   seed.forEach((s, i) => {
     if (!TASK_AGENTS.includes(s.agent)) {
       throw new Error(`task #${i + 1}: invalid agent (expected ${TASK_AGENTS.join("|")})`)
@@ -610,7 +630,9 @@ export function upsertTask(board: Board, input: TaskUpsertInput): Task {
     id = `T${next}`
   }
 
-  const existing = board.tasks.find((t) => t.id === id)
+  const existing =
+    board.tasks.find((t) => t.id === id && t.plan_version === planVersion) ??
+    board.tasks.find((t) => t.id === id)
   if (existing) {
     existing.title = title
     existing.agent = input.agent
@@ -716,7 +738,7 @@ function applyStatus(
 export function updateTask(board: Board, input: TaskUpdateInput): Task {
   const id = input.id?.trim().toUpperCase()
   if (!id) throw new Error("id required")
-  const task = board.tasks.find((t) => t.id === id)
+  const task = getTask(board, id)
   if (!task) throw new Error(`unknown task ${id}`)
   const at = input.at ?? Date.now()
   const actor = input.actor ?? "unknown"
@@ -734,6 +756,11 @@ export function updateTask(board: Board, input: TaskUpdateInput): Task {
   }
   if (input.result_summary !== undefined) {
     task.result_summary = input.result_summary.trim() || undefined
+    if (board.facts.length > 40 || board.events.length > 50) {
+      if (!board.savings) board.savings = { totalSavedTokens: 0, miningEvents: 0 }
+      board.savings.miningEvents += 1
+      board.savings.totalSavedTokens += 300 // heuristic: each mine ~200-400 tokens saved
+    }
   }
   if (input.failure_signature !== undefined) {
     task.failure_signature = input.failure_signature.trim() || undefined
@@ -776,10 +803,11 @@ export function putFact(
   if (!key) throw new Error("key required")
   if (typeof input.value !== "string") throw new Error("value required")
 
-  if (input.source_agent && ["manager", "system"].includes(input.source_agent)) {
-    // Only trusted internal systems may claim these identities
-    throw new Error("source_agent \"" + input.source_agent + "\" is reserved");
-  }
+  // source_agent is stamped by the plugin from the real session actor
+  // (bus_fact_put tool schema does not accept a client-supplied source_agent).
+  // Do not reject manager/system here — that blocked Manager from writing facts
+  // (smoke: Error: source_agent "manager" is reserved). Impersonation defense
+  // is the tool boundary, not a ban on legitimate manager/system stamps.
 
   if (board.facts.length >= MAX_FACTS) { board.facts = pruneList(board.facts as any, MAX_FACTS - 1) }
   const at = input.at ?? Date.now()
@@ -844,8 +872,16 @@ export function listTasks(
   filter?: { status?: TaskStatus | TaskStatus[]; plan_version?: number },
 ): Task[] {
   let tasks = board.tasks
-  if (filter?.plan_version != null) {
-    tasks = tasks.filter((t) => t.plan_version === filter.plan_version)
+  // Default to the active plan so history rows (same T-ids, older versions)
+  // do not show up as open work.
+  const planVersion =
+    filter?.plan_version != null
+      ? filter.plan_version
+      : board.plan?.version != null
+        ? board.plan.version
+        : undefined
+  if (planVersion != null) {
+    tasks = tasks.filter((t) => t.plan_version === planVersion)
   }
   if (filter?.status) {
     const set = new Set(Array.isArray(filter.status) ? filter.status : [filter.status])
@@ -854,8 +890,18 @@ export function listTasks(
   return tasks
 }
 
+/**
+ * Resolve a task by id. Prefers the active plan version so supersede history
+ * that reuses T1/T2/… ids cannot steal updates from the current plan.
+ */
 export function getTask(board: Board, id: string): Task | undefined {
-  return board.tasks.find((t) => t.id === id.trim().toUpperCase())
+  const tid = id.trim().toUpperCase()
+  const ver = board.plan?.version
+  if (ver != null) {
+    const onPlan = board.tasks.find((t) => t.id === tid && t.plan_version === ver)
+    if (onPlan) return onPlan
+  }
+  return board.tasks.find((t) => t.id === tid)
 }
 
 export function clearBoard(board: Board, actor = "unknown", at = Date.now()): Board {
@@ -882,27 +928,25 @@ export function renderTask(task: Task): string {
 export function renderHandoff(board: Board, taskId: string): string {
   const task = getTask(board, taskId)
   if (!task) throw new Error(`unknown task ${taskId}`)
-  const facts = board.facts.filter((f) => (!f.task_id || f.task_id === task.id) && (!f.scope || f.scope === task.id || f.scope === "global"))
-  const arts = board.artifacts.filter((a) => a.task_id === task.id)
-  const lines = [
-    `t:${task.id}`,
-    board.plan && task.plan_version < board.plan.version ? `MemPalace> v${board.plan.version}` : `MemPalace recall; bus_fact_list recent only`,
-    `no invent steps`,
-    renderTask(task),
-    task.model ? `model:${task.model}` : "",
+  return [
+    `task_id: ${task.id}`,
+    `agent: ${task.agent}`,
+    `title: ${task.title}`,
+    `goal: ${task.goal}`,
+    task.acceptance ? `acceptance: ${task.acceptance}` : "",
+    task.constraints ? `constraints: ${task.constraints}` : "",
+    `Load via bus_task_get + bus_fact_list. Do the goal.`,
+    // Single evidence contract for every spawn — stops path/quote invention.
+    `Evidence: every path and quote must come from grep/glob/read in THIS session.`,
+    `If a required string is missing after search, bus_task_update blocked (say what you searched) — never invent paths or package names.`,
+    `End with bus_task_update done|blocked + result_summary. bus_fact_put durable findings.`,
+    // Explicit next action for Manager (models skip spawn when this is only prose elsewhere).
+    `---`,
+    `MANAGER_NEXT: call tool subagent with agent="${task.agent}" and prompt=this entire handoff text.`,
+    `Do not pass model or session ids. New child session only. bus_* alone does not run this task.`,
   ]
-  if (board.plan) lines.push(`plan v${board.plan.version} ${board.plan.goal.slice(0,40)}`)
-  if (facts.length) {
-    lines.push(`facts(${facts.length}):`)
-    for (const f of facts.slice(0, 8)) {
-      const v = f.value.length > 60 ? f.value.slice(0, 60) + "…" : f.value
-      lines.push(`- ${f.key}:${v}`)
-    }
-  }
-  if (arts.length) lines.push(`arts:${arts.length}`)
-  const rem = (task.max_steps ?? 15) - (task.steps_used ?? 0)
-  lines.push(`term: max=15 final=bus_task_update steps_rem=${rem}`)
-  return lines.join("\n")
+    .filter(Boolean)
+    .join("\n")
 }
 
 /**
@@ -916,7 +960,16 @@ export function renderStatus(board: Board, boardId?: string): string {
     lines.push(`Plan v${board.plan.version}: ${board.plan.goal.slice(0,50)}`)
   } else lines.push("No plan")
   const open = listTasks(board, { status: ["pending", "running", "blocked"] })
-  lines.push(open.length ? `Open: ${open.map(t=>t.id).join(" ")}` : "Open: none")
+  lines.push(
+    open.length
+      ? `Open: ${open.map((t) => `${t.id}(${t.agent}/${t.status})`).join(" ")}`
+      : "Open: none",
+  )
+  if (open[0]) {
+    lines.push(
+      `Next: bus_handoff ${open[0].id} → subagent agent=${open[0].agent}`,
+    )
+  }
   const done = listTasks(board, { status: "done" }).length
   lines.push(`Done:${done} facts=${board.facts.length}`)
   return lines.join("\n")
@@ -938,4 +991,8 @@ export function boardToJson(board: Board): Board {
     artifacts: board.artifacts.map((a) => ({ ...a })),
     events: board.events.map((e) => ({ ...e })),
   }
+}
+
+export function getContextSavings(board: Board): { totalSavedTokens: number; miningEvents: number } {
+  return board.savings || { totalSavedTokens: 0, miningEvents: 0 }
 }

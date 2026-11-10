@@ -6,6 +6,15 @@ export const TASK_AGENTS = ["explore", "code", "plan", "manager-shell"]
 /** Default board id for single-board / legacy storage. */
 export const DEFAULT_BOARD_ID = "default"
 
+/**
+ * Spawn contract (Neil): subagents have their own sessions. The parent may
+ * reuse a prior child session or create a new one — this desk always creates
+ * a new one. Every task()/subagent call is a fresh isolated child session.
+ * The only allowed context is the literal string from renderHandoff (or the
+ * one-line `task_id: T3` form). Do not pass session_id / child_session_id /
+ * fork_session_id / parent transcript. Board state carries work across tasks.
+ */
+
 const MAX_EVENTS = 200
 
 const ALLOWED = {
@@ -250,9 +259,16 @@ export function setPlan(board, input) {
     updated_by: actor,
   }
   if (input.supersede_reason?.trim()) plan.supersede_reason = input.supersede_reason.trim()
-  const retained = board.tasks.filter((t) => t.status === "done" || t.status === "cancelled" || t.plan_version === version)
-  const nextTasks = [...retained]
   const seed = input.tasks ?? []
+  const seedIds = new Set(seed.map((s, i) => (s.id?.trim() || `T${i + 1}`).toUpperCase()))
+  // Drop history rows whose ids collide with the new seed (getTask is id-first).
+  const retained = board.tasks.filter(
+    (t) =>
+      (t.status === "done" || t.status === "cancelled") &&
+      t.plan_version !== version &&
+      !seedIds.has(t.id),
+  )
+  const nextTasks = [...retained]
   seed.forEach((s, i) => {
     if (!TASK_AGENTS.includes(s.agent)) throw new Error(`task #${i + 1}: invalid agent`)
     const title = s.title?.trim()
@@ -331,7 +347,7 @@ export function upsertTask(board, input) {
 export function updateTask(board, input) {
   const id = input.id?.trim().toUpperCase()
   if (!id) throw new Error("id required")
-  const task = board.tasks.find((t) => t.id === id)
+  const task = getTask(board, id)
   if (!task) throw new Error(`unknown task ${id}`)
   const at = input.at ?? Date.now()
   const actor = input.actor ?? "unknown"
@@ -395,7 +411,13 @@ export function addArtifact(board, input) {
 
 export function listTasks(board, filter) {
   let tasks = board.tasks
-  if (filter?.plan_version != null) tasks = tasks.filter((t) => t.plan_version === filter.plan_version)
+  const planVersion =
+    filter?.plan_version != null
+      ? filter.plan_version
+      : board.plan?.version != null
+        ? board.plan.version
+        : undefined
+  if (planVersion != null) tasks = tasks.filter((t) => t.plan_version === planVersion)
   if (filter?.status) {
     const set = new Set(Array.isArray(filter.status) ? filter.status : [filter.status])
     tasks = tasks.filter((t) => set.has(t.status))
@@ -404,7 +426,13 @@ export function listTasks(board, filter) {
 }
 
 export function getTask(board, id) {
-  return board.tasks.find((t) => t.id === id.trim().toUpperCase())
+  const tid = id.trim().toUpperCase()
+  const ver = board.plan?.version
+  if (ver != null) {
+    const onPlan = board.tasks.find((t) => t.id === tid && t.plan_version === ver)
+    if (onPlan) return onPlan
+  }
+  return board.tasks.find((t) => t.id === tid)
 }
 
 export function clearBoard(board, actor = "unknown", at = Date.now()) {
@@ -435,26 +463,23 @@ export function renderTask(task) {
 export function renderHandoff(board, taskId) {
   const task = getTask(board, taskId)
   if (!task) throw new Error(`unknown task ${taskId}`)
-  const facts = board.facts.filter((f) => !f.task_id || f.task_id === task.id)
-  const arts = board.artifacts.filter((a) => a.task_id === task.id)
-  const lines = [
+  return [
     `task_id: ${task.id}`,
-    `Load full context with bus_task_get({ id: "${task.id}" }) and bus_fact_list if needed.`,
-    `Do not invent plan steps. Do not inspect parent sessions.`,
-    "",
-    renderTask(task),
+    `agent: ${task.agent}`,
+    `title: ${task.title}`,
+    `goal: ${task.goal}`,
+    task.acceptance ? `acceptance: ${task.acceptance}` : "",
+    task.constraints ? `constraints: ${task.constraints}` : "",
+    `Load via bus_task_get + bus_fact_list. Do the goal.`,
+    `Evidence: every path and quote must come from grep/glob/read in THIS session.`,
+    `If a required string is missing after search, bus_task_update blocked (say what you searched) — never invent paths or package names.`,
+    `End with bus_task_update done|blocked + result_summary. bus_fact_put durable findings.`,
+    `---`,
+    `MANAGER_NEXT: call tool subagent with agent="${task.agent}" and prompt=this entire handoff text.`,
+    `Do not pass model or session ids. New child session only. bus_* alone does not run this task.`,
   ]
-  if (board.plan) lines.push("", `## Active plan v${board.plan.version}`, `goal: ${board.plan.goal}`)
-  if (facts.length) {
-    lines.push("", "## Facts")
-    for (const f of facts.slice(0, 40)) lines.push(`- ${f.key}: ${f.value}`)
-  }
-  if (arts.length) {
-    lines.push("", "## Artifacts")
-    for (const a of arts) lines.push(`- ${a.id} (${a.kind}) ${a.path}${a.notes ? ` — ${a.notes}` : ""}`)
-  }
-  lines.push("", "## Before you finish", `Call bus_task_update with id=${task.id}, status=done|blocked, and result_summary.`, "Put durable findings in bus_fact_put. Record output paths with bus_artifact_add.")
-  return lines.join("\n")
+    .filter(Boolean)
+    .join("\n")
 }
 
 /**
@@ -464,23 +489,19 @@ export function renderHandoff(board, taskId) {
 export function renderStatus(board, boardId) {
   const lines = []
   if (boardId) lines.push(`Board: ${boardId}`)
-  if (!board.plan) lines.push("No active plan.")
-  else {
-    lines.push(`Plan v${board.plan.version}: ${board.plan.goal}`)
-    if (board.plan.done_criteria.length) lines.push("Done: " + board.plan.done_criteria.map((c) => `• ${c}`).join(" "))
-  }
+  if (board.plan) lines.push(`Plan v${board.plan.version}: ${board.plan.goal.slice(0, 50)}`)
+  else lines.push("No plan")
   const open = listTasks(board, { status: ["pending", "running", "blocked"] })
-  if (!open.length) lines.push("Open tasks: (none)")
-  else {
-    lines.push("Open tasks:")
-    for (const t of open) {
-      const mark = t.status === "running" ? "[•]" : t.status === "blocked" ? "[!]" : "[ ]"
-      lines.push(`  ${mark} ${t.id} (${t.agent}) ${t.title}`)
-    }
+  lines.push(
+    open.length
+      ? `Open: ${open.map((t) => `${t.id}(${t.agent}/${t.status})`).join(" ")}`
+      : "Open: none",
+  )
+  if (open[0]) {
+    lines.push(`Next: bus_handoff ${open[0].id} → subagent agent=${open[0].agent}`)
   }
   const done = listTasks(board, { status: "done" }).length
-  const cancelled = listTasks(board, { status: "cancelled" }).length
-  lines.push(`Closed: ${done} done, ${cancelled} cancelled | facts=${board.facts.length} artifacts=${board.artifacts.length}`)
+  lines.push(`Done:${done} facts=${board.facts.length}`)
   return lines.join("\n")
 }
 

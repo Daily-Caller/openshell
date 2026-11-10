@@ -1,41 +1,41 @@
 # opencode-agent-bus
 
 OpenCode plugin: shared blackboard across manager / plan / explore / code via
-`bus_*` tools. Storage is OpenCode plugin storage (`agent-bus/board`): a
-multi-board registry (current + named boards). All `bus_*` ops resolve against
-the current board (`getCurrentBoard`). Legacy single-board payloads load as
-board `default`.
+`bus_*` tools.
+
+**Storage (v2)** — OpenCode plugin storage, per board:
+
+| Key | Value |
+|-----|--------|
+| `agent-bus/v2/meta` | `{ version: 2, current, boards[] }` |
+| `agent-bus/v2/boards/<id>` | one board JSON (`id` URI-encoded) |
+
+Legacy single-blob `agent-bus/board` migrates on first read. All `bus_*` ops
+resolve against the current board (`getCurrentBoard`).
 
 ## Install in another OpenCode project
 
 ### Path (no publish)
 
-Point `plugins` at this package directory (absolute path is safest):
+Prefer paths **relative to the config file** (works on host and in sandbox):
 
 ```json
 {
 	"plugins": [
-		"/absolute/path/to/opencode/packages/agent-bus"
+		"./packages/agent-bus",
+		"./packages/honor-code-model"
 	]
 }
 ```
 
-Or from a sibling checkout:
-
-```json
-{
-	"plugins": [
-		"../opencode/packages/agent-bus"
-	]
-}
-```
+When `opencode.json` lives next to `packages/`, that resolves correctly. Absolute
+paths also work but are environment-specific.
 
 Restart OpenCode (or reload plugins) after changing config.
 
 ### This desk
 
-This repo still auto-loads via `plugins/agent-bus.ts`, which re-exports this
-package. You can also list the package path in `opencode.json` `plugins`.
+List the relative package paths in `opencode.json.example` → `plugins`.
 
 ## Tools
 
@@ -52,12 +52,25 @@ the execute / Code Mode runtime (load task, report results, store facts).
 | `bus_handoff` | Short spawn payload for a `task_id` |
 | `bus_clear` | Wipe **current** board only (`confirm: true`) |
 
+Manager still must call `task()` / subagent after `bus_handoff`. The bus only
+stores state; it does not run explore/code/plan. The session context hook
+reminds Manager to spawn, and reminds workers to finish with `bus_task_update`.
+
+### Concurrency and task ids
+
+- Writes use load→mutate→save under one in-process lock (`mutateBoard`).
+- Only **dirty** board blobs are written (current + newly created), so sibling
+  boards are not rewritten on every fact put.
+- `getTask` / default `listTasks` prefer the **active plan version**.
+- `bus_plan_set` drops retained history whose ids collide with the new seed.
+
 ## Layout
 
 ```
-index.ts           # Plugin.define entry
-lib/blackboard.ts  # Pure board logic
-lib/blackboard.mjs # ESM mirror (optional Node consumers)
+index.ts              # Plugin.define entry
+lib/blackboard.ts     # Pure board logic
+lib/board-storage.ts  # v2 keys, migrate, load/save
+lib/blackboard.mjs    # ESM mirror (optional Node consumers)
 ```
 
 Peer: `@opencode/plugin` (provided by OpenCode at runtime).
