@@ -1,0 +1,33 @@
+{
+	"name": "opencode-tdd-audit",
+	"version": "2.1.0",
+	"description": "OpenCode plugin: TDD Remediation Protocol skill (Red-Green-Refactor security fixes)",
+	"type": "module",
+	"license": "MIT",
+	"author": "The Daily Caller",
+	"contributors": [
+		"Lee Holdings International (original implementation)"
+	],
+	"keywords": [
+		"opencode",
+		"plugin",
+		"security",
+		"tdd",
+		"skill"
+	],
+	"main": "./index.ts",
+	"exports": {
+		".": "./index.ts"
+	},
+	"files": [
+		"index.ts",
+		"skills/",
+		"README.md",
+		"EVALUATION.md",
+		"LICENSE",
+		"LICENSE-Lee-Holdings-International"
+	],
+	"engines": {
+		"node": ">=18"
+	}
+}

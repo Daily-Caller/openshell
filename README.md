@@ -11,11 +11,28 @@ to the outside world.  Git commits must be reviewed and published by the user.
 ## Configuration
 
 Copy `user-env.sample` to `user-env` and put in your API key(s) and set models
-accordingly. If `user-env` is present, it is automatically loaded and its
-KEY=VALUE pairs are passed to the sandbox (no manual sourcing required).
+accordingly.
 
-You can then go into opencode/ directory, add a cli.json and, if you want, a
-theme/ directory with custom themes.
+**Load order matters.** OpenCode’s background service resolves
+`opencode.json` `{env:MODEL_*}` / `{env:KEY_*}` from **its own process env**.
+If the service starts before `user-env` is available, `manager` / `code` are
+skipped as invalid and **subagents never spawn**.
+
+`sandbox.js` mounts `user-env`, runs `opencode service set env …` for each
+key, and restarts the service on create. After editing `user-env` inside an
+existing sandbox:
+
+```bash
+# inside sandbox (or host desk with env already applied once):
+opencode service restart
+```
+
+Check:
+
+```bash
+opencode debug agents
+# manager → MODEL_MANAGER, plan/code → MODEL_PLAN/CODE, explore → MODEL_EXPLORE
+```
 
 ## Startup
 
@@ -39,3 +56,11 @@ When you start up the shell, just do this:
 cd <project name>
 opencode
 ```
+
+Default agent is **manager** (only if `MODEL_MANAGER` etc. were present when the
+service started). If spawns do nothing, run `opencode debug agents` — missing
+`manager`/`code` means restart the service after `user-env` is loaded.
+
+Security audits are wired desk-wide (skill `tdd-audit`). **Delta audits run
+automatically after code edits** on the desk. Details:
+[opencode/README.md](opencode/README.md).

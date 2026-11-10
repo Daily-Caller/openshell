@@ -16,15 +16,20 @@ License: [MIT](LICENSE) © 2026 The Daily Caller
 **Config file:** tracked `opencode.json` (models/keys via `{env:…}`, plugins).
 
 When used under **openshell**, env comes from repo-root `user-env` (see
-`user-env.sample`); `sandbox.js` injects it and mounts this tree into the
-sandbox. There is no separate `.env` in this package.
+`user-env.sample`). `sandbox.js` injects it on create, mounts it at
+`/sandbox/.config/opencode/user-env`, and warm-starts the OpenCode service
+**after** sourcing that file. There is no separate `.env` in this package.
 
 ```bash
 # openshell root
 cp user-env.sample user-env
+# edit MODEL_* / KEY_*
 ```
 
-Standalone OpenCode: export the same `MODEL_*` / `KEY_*` in your environment.
+**Service must see env first.** Unresolved `{env:MODEL_MANAGER}` (etc.) drops
+those agents → no `subagent` spawns. Sandbox create applies `user-env` via
+`opencode service set env`. After changing models/keys, restart the service
+and check `opencode debug agents` (must list manager, plan, code, explore).
 
 `opencode.json` keeps tab indentation (see `instructions/preserve-whitespace.md`).
 
@@ -44,13 +49,16 @@ Example `user-env` fragment:
 
 ```bash
 KEY_XAI=...
+KEY_GOOGLE=...
 MODEL_DEFAULT=xai/grok-4.3
 MODEL_MANAGER=xai/grok-4.3
 MODEL_CODE=xai/grok-4.5
 MODEL_PLAN=xai/grok-4.5
-MODEL_EXPLORE=xai/grok-build-0.1
-MODEL_SMALL=xai/grok-build-0.1
+MODEL_EXPLORE=google/gemini-3.5-flash-lite
+MODEL_SMALL=google/gemini-3.5-flash-lite
 ```
+
+Keep `user-env` in sync with repo-root `user-env.sample` (multi-provider cost mix).
 
 Default agent is `manager`.
 
@@ -79,7 +87,14 @@ opencode reload
 Plugins are relative to the config file (see `opencode.json`):
 
 ```json
-"plugins": ["./packages/agent-bus", "./packages/honor-code-model"]
+"plugins": [
+	"./packages/agent-bus",
+	"./packages/honor-code-model",
+	"./packages/tdd-audit"
+],
+"skills": {
+	"paths": ["./packages/tdd-audit/skills"]
+}
 ```
 
 In the sandbox, config is mounted at `/sandbox/.config/opencode/opencode.json`
@@ -91,6 +106,8 @@ next to `packages/`, so the same relative paths work on host and in Docker.
 |--------|------|------|
 | `honor-code-model` | `packages/honor-code-model` | On child `session.created`, `switchModel` to the agent’s model |
 | `agent-bus` | `packages/agent-bus` | Shared board: `bus_*` tools |
+| `tdd-audit` | `packages/tdd-audit` | TDD Remediation skill + registration |
+| (instruction) | `instructions/tdd-audit.md` | Always-on desk wiring: when/how Manager runs audits |
 
 `HONOR_CODE_MODEL_DEBUG=1` logs switch decisions.
 
@@ -119,7 +136,7 @@ the board before spawn (`bus_use` or `project` on plan set), then passes
 | `manager` | primary | `MODEL_MANAGER` | Runs the desk; shell tests; talks to the user |
 | `plan` | subagent | `MODEL_PLAN` | Ordered steps with Done/Blocked criteria |
 | `code` | subagent | `MODEL_CODE` | One closed-ended goal |
-| `explore` | built-in | `MODEL_EXPLORE` | Read-only research |
+| `explore` | subagent | `MODEL_EXPLORE` | Read-only research (local + web; scratch under `/sandbox/tmp-scratch`) |
 
 ### Permissions
 
@@ -133,8 +150,9 @@ the board before spawn (`bus_use` or `project` on plan set), then passes
 agents/                       # manager, plan, code, explore
 packages/agent-bus/           # blackboard plugin
 packages/honor-code-model/    # child-session model switch
+packages/tdd-audit/           # TDD Remediation Protocol skill plugin
 instructions/                 # preserve-whitespace, desk-landmarks
-opencode.json                 # models/keys via {env:*}; plugins (tracked)
+opencode.json                 # models/keys via {env:*}; plugins + skills (tracked)
 LICENSE
 ```
 
@@ -152,7 +170,8 @@ Under openshell, env is repo-root `user-env` / `user-env.sample`.
 ```
 
 Details: [packages/agent-bus/README.md](packages/agent-bus/README.md),
-[packages/honor-code-model/README.md](packages/honor-code-model/README.md).
+[packages/honor-code-model/README.md](packages/honor-code-model/README.md),
+[packages/tdd-audit/README.md](packages/tdd-audit/README.md).
 
 ## Manager loop
 
@@ -162,3 +181,29 @@ Details: [packages/agent-bus/README.md](packages/agent-bus/README.md),
 4. Manager runs tests via shell; records failure signatures on fail.
 5. Pass → final report and stop. Fail → one re-plan + `bus_plan_set` with `supersede_reason`, then resume.
 6. Stop on repeated identical failure signature, plan-cycle cap (3), or Blocked.
+
+## Security audit loop (tdd-audit)
+
+Wired through `instructions/tdd-audit.md`, Manager/Plan/Explore/Code agent text,
+plugin `packages/tdd-audit`, and `skills.paths`.
+
+### Full audit (on demand)
+
+1. User asks for security audit / TDD remediation / auto-audit.
+2. Manager loads skill **`tdd-audit`**, board `audit/<repo>`.
+3. **explore** × up to 3: stack → web guidance → targeted candidates (`audit/*` facts).
+4. Manager prints AUDIT report; **waits for confirm** (`fix all` / `fix critical` / `fix N` / `scan only`).
+5. Per confirmed finding: **code** Red → Manager test (fail) → **code** Green → Manager test + suite.
+6. Optional hardening; final summary.
+
+### Delta audit (automatic on new code)
+
+After every **`code`** pass that edits the project (and after tests):
+
+1. Manager lists paths (`git status` / `git diff --name-only`).
+2. **explore** with skill **`tdd-audit-delta-audit`** on those paths only.
+3. Facts: `audit/delta/paths`, `audit/candidate/N`, `audit/delta/complete`.
+4. Report; confirm before fix if CRITICAL/HIGH.
+5. Parent goal is not “done” without `audit/delta/complete` (unless user skipped).
+
+Do not run a fixed CWE catalog in Manager chat — discovery is explore-first.

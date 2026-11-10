@@ -6,16 +6,23 @@ Use these when locating desk machinery. Prefer **grep for the anchor string**, t
 |------|----------------------|--------------|
 | Agent defs | `mode: primary` / `mode: subagent` | `.opencode/agents/{manager,code,plan,explore}.md` |
 | Fresh child sessions | `This desk always creates a new session` | `agents/manager.md` (same file under config/project mounts) |
-| Manager must spawn | `MUST spawn` | `packages/agent-bus/index.ts` (context hook) |
+| Manager must spawn | `Prefer spawning agents` / `MUST spawn` | `agents/manager.md`, `packages/agent-bus/index.ts` |
 | Shared board tools | `bus_handoff` | `packages/agent-bus/` |
 | Board storage keys | `agent-bus/v2/` | plugin storage (per board) |
-| Per-agent models | `MODEL_MANAGER` / `"agents"` | `opencode.json` / `.example` |
+| Per-agent models | `MODEL_MANAGER` / `"agents"` | `opencode.json` / `user-env.sample` (repo root) |
 | Plugin load paths | `"./packages/agent-bus"` | `opencode.json` → `plugins` |
+| TDD Remediation skill | `explore-first` / `name: TDD Remediation Protocol` | `packages/tdd-audit/skills/tdd-audit/SKILL.md` |
+| Audit desk instruction | `TDD security audit (desk wiring)` | `instructions/tdd-audit.md` (loaded in opencode.json) |
+| Audit board facts | `audit/candidate/` | explore writes; Manager confirms before code |
+| Delta audit (auto) | `audit/delta/complete` | required after code edits; skill `tdd-audit-delta-audit` |
+| Audit plugin | `id: "tdd-audit"` | `packages/tdd-audit` only (do not also list global `./plugins/tdd-audit`) |
+| Scratch tmpfs | `tmp-scratch` | `/sandbox/tmp-scratch` (`driver-config.json`) |
 
-In the mux sandbox the same trees appear under:
+In the openshell sandbox the same trees appear under:
 
-- `/sandbox/mux/.opencode/agents/`
+- `/sandbox/<project>/.opencode/agents/`
 - `/sandbox/.config/opencode/agents/` and `…/packages/agent-bus/`
 - `/sandbox/.opencode/agents/` (bind-mounted; same content)
+- `/sandbox/tmp-scratch/` — writable temp; use for downloads, not the project mount
 
-If an anchor string is missing after grep, report **blocked** with the pattern — never substitute SDK/MCP guesses.
+If an anchor string is missing after grep, try web when the goal is external; otherwise report **blocked** with the pattern — never substitute SDK/MCP guesses.

@@ -24,6 +24,13 @@
 		"README.md",
 		"LICENSE"
 	],
+	"scripts": {
+		"test": "vitest run",
+		"test:watch": "vitest"
+	},
+	"devDependencies": {
+		"vitest": "^3.2.4"
+	},
 	"peerDependencies": {
 		"@opencode/plugin": "*"
 	},

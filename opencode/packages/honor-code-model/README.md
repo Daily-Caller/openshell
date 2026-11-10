@@ -1,31 +1,23 @@
 # opencode-honor-code-model
 
-OpenCode plugin: on child `session.created`, `switchModel` to the model from
-that agent’s frontmatter (or the top-level agents map in opencode.json) so subagents do not inherit the parent model.
+OpenCode plugin: force each agent’s configured model on generation so plan/code
+do not inherit manager’s model.
 
 ## Install
 
 ```json
 {
-	"plugins": [
-		"/absolute/path/to/packages/honor-code-model"
-	]
+	"plugins": ["./packages/honor-code-model"]
 }
-```
-
-Or from a desk shim:
-
-```ts
-export { default } from "../packages/honor-code-model/index.ts"
 ```
 
 ## Behavior
 
-1. Subscribe to `session.created`
-2. Skip root sessions (no `parentID`)
-3. Resolve agent id from the event / session
-4. Read agent model via `ctx.agent.get`
-5. Call `ctx.session.switchModel` when the session model differs
+1. **`experimental.model.resolve`** (primary) — before each agent-loop request,
+   set `input.model` from `agent.get` / `opencode.json` `agents.<id>.model`
+   (e.g. plan → `MODEL_PLAN` = grok-4.5, not manager’s grok-4.3).
+2. **`session.created`** (backup) — `switchModel` on child sessions so the UI
+   selection matches.
 
 Debug: `HONOR_CODE_MODEL_DEBUG=1`
 

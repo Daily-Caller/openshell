@@ -71,6 +71,12 @@ Manager should send at least `task_id`, or:
 If a section is missing, infer conservatively from the rest of the prompt. Do not
 expand into a new project-wide initiative.
 
+## Scratch storage
+
+Bulk temp (downloads, unpacks, throwaway builds) goes under
+**`/sandbox/tmp-scratch`**, not the project tree. Prefer Evidence paths Explore
+already recorded there. Do not leave scratch junk in the repo bind mount.
+
 ## Hard rules
 
 1. **One goal only.** Do not reinterpret the mission into a larger redesign.
@@ -85,6 +91,22 @@ expand into a new project-wide initiative.
 6. **Smallest change** that satisfies the Goal and Constraints.
 7. **Shell is last resort.** Prefer edit/write tools. Use shell only when the
    prompt requires it or a command is the only practical way to apply the change.
+
+## Security remediation goals (tdd-audit)
+
+When the goal names Red / Green / Refactor / Hardening or an `audit/candidate/…`:
+
+| Phase | You may change | You must not |
+|-------|----------------|--------------|
+| **Red** | Exploit test files (and required fixtures) only | Production / patch code |
+| **Green** | Minimal production patch for that one hole | Unrelated refactors; deleting the exploit test |
+| **Refactor** | Only if Manager asked for regression fixes | Broad hardening |
+| **Hardening** | Stack-relevant defense-in-depth named in the goal | Inventing controls for the wrong stack |
+
+Read `audit/candidate/N` (and `bus_task_get`) before editing. Prefer safe
+in-process exploit tests over live attacks. Manager runs tests unless the prompt
+explicitly orders a command. When done, `bus_fact_put` `audit/fixed/<n>` if the
+goal was a fix (test path + one-line fix).
 
 ## How to work
 

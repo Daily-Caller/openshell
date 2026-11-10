@@ -155,6 +155,29 @@ export async function createSandbox(absolutePath, name) {
 		}
 	}
 
+	// user-env must reach OpenCode *before* the background service resolves
+	// opencode.json. Unresolved `{env:MODEL_*}` marks agents.manager/code/… as
+	// invalid → manager never loads → no subagent spawns.
+	const userEnvPath = join(dirname(fromFileUrl(import.meta.url)), "user-env");
+	let userEnvLines = [];
+	try {
+		const userEnvText = await Deno.readTextFile(userEnvPath);
+		userEnvLines = userEnvText.split("\n");
+		// Mount the file so warm-start / interactive shells can `source` it.
+		config.docker.mounts.push({
+			type: "bind",
+			source: userEnvPath,
+			target: `${opencodeTarget}/user-env`,
+			read_only: true,
+		});
+	} catch (e) {
+		if (!(e instanceof Deno.errors.NotFound)) throw e;
+		console.error(
+			"Warning: no user-env at repo root. Copy user-env.sample → user-env and set MODEL_*/KEY_*. " +
+				"Without it, manager/code agents will not load and subagents will not spawn.",
+		);
+	}
+
 	const jsonString = JSON.stringify(config);
 
 	const image = `openshell-sandbox-${name}`;
@@ -181,21 +204,15 @@ export async function createSandbox(absolutePath, name) {
 		jsonString,
 	];
 
-	const userEnvPath = join(dirname(fromFileUrl(import.meta.url)), "user-env");
-	try {
-		const userEnvText = await Deno.readTextFile(userEnvPath);
-		for (const line of userEnvText.split("\n")) {
-			const trimmed = line.trim();
-			if (!trimmed || trimmed.startsWith("#")) continue;
-			const eq = trimmed.indexOf("=");
-			if (eq === -1) continue;
-			const key = trimmed.slice(0, eq).trim();
-			const value = trimmed.slice(eq + 1).trim();
-			if (!key) continue;
-			args.push("--env", `${key}=${value}`);
-		}
-	} catch {
-		// user-env is optional
+	for (const line of userEnvLines) {
+		const trimmed = line.trim();
+		if (!trimmed || trimmed.startsWith("#")) continue;
+		const eq = trimmed.indexOf("=");
+		if (eq === -1) continue;
+		const key = trimmed.slice(0, eq).trim();
+		const value = trimmed.slice(eq + 1).trim();
+		if (!key) continue;
+		args.push("--env", `${key}=${value}`);
 	}
 
 	const cmd = new Deno.Command("openshell", {
@@ -208,12 +225,31 @@ export async function createSandbox(absolutePath, name) {
 	const { code } = await cmd.output();
 	if (code !== 0) return code;
 
-	// OpenCode's background service resolves `{env:MODEL_*}` / `{env:KEY_*}` from
-	// its own process environment. Openshell injects those only into exec/connect
-	// sessions, not the container init process — so if the service is first
-	// started without them, every agent model in opencode.json is skipped as
-	// invalid and custom agents look missing. Warm-start it once from an exec
-	// session so it inherits user-env.
+	// Create already got --env flags, but the OpenCode *service* daemon keeps its
+	// own env map. Push user-env via `opencode service set env`, then restart.
+	const warmScript = [
+		"set -e",
+		"UE=/sandbox/.config/opencode/user-env",
+		"if [ -f \"$UE\" ]; then",
+		"  while IFS= read -r line || [ -n \"$line\" ]; do",
+		"    case \"$line\" in ''|\\#*) continue ;; esac",
+		"    case \"$line\" in *=*) ;; *) continue ;; esac",
+		"    key=${line%%=*}; val=${line#*=}",
+		"    key=$(echo \"$key\" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')",
+		"    val=$(echo \"$val\" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')",
+		"    [ -z \"$key\" ] || [ -z \"$val\" ] && continue",
+		"    opencode service set env \"$key\" \"$val\" >/dev/null || true",
+		"  done < \"$UE\"",
+		"  set -a; . \"$UE\"; set +a",
+		"fi",
+		"opencode service stop >/dev/null 2>&1 || true",
+		"opencode service start",
+		"opencode debug agents 2>/dev/null | grep -q '\"id\": \"manager\"' \\",
+		"  || opencode debug agents 2>/dev/null | grep -q '\"id\":\"manager\"' \\",
+		"  || { echo \"Warning: manager agent not loaded. Check user-env MODEL_*\" >&2; exit 0; }",
+		'echo "OpenCode service ready (manager agent loaded)."',
+	].join("\n");
+
 	const warm = await new Deno.Command("openshell", {
 		args: [
 			"sandbox",
@@ -222,7 +258,7 @@ export async function createSandbox(absolutePath, name) {
 			"--",
 			"bash",
 			"-lc",
-			"opencode service stop >/dev/null 2>&1 || true; opencode service start",
+			warmScript,
 		],
 		stdin: "null",
 		stdout: "inherit",
@@ -231,7 +267,8 @@ export async function createSandbox(absolutePath, name) {
 	if (warm.code !== 0) {
 		console.error(
 			`Warning: could not warm-start OpenCode service in sandbox "${name}" (exit ${warm.code}). ` +
-				`Inside the sandbox run: opencode service restart`,
+				`Inside the sandbox run:\n` +
+				`  set -a && . /sandbox/.config/opencode/user-env && set +a && opencode service restart`,
 		);
 	}
 

@@ -11,7 +11,16 @@ export type NormalizedModel = {
  * (`providerID` + `id`).
  */
 export function normalizeModel(
-  model: string | { providerID: string; modelID?: string; id?: string; variant?: string },
+  model:
+    | string
+    | {
+        providerID: string
+        modelID?: string
+        id?: string
+        /** Some config paths use `model` instead of `id` */
+        model?: string
+        variant?: string
+      },
 ): NormalizedModel {
   if (typeof model === "string") {
     const slash = model.indexOf("/")
@@ -23,7 +32,7 @@ export function normalizeModel(
       id: model.slice(slash + 1),
     }
   }
-  const id = model.id ?? model.modelID ?? ""
+  const id = model.id ?? model.modelID ?? model.model ?? ""
   const out: NormalizedModel = {
     providerID: model.providerID,
     id,

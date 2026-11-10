@@ -71,9 +71,21 @@ index.ts              # Plugin.define entry
 lib/blackboard.ts     # Pure board logic
 lib/board-storage.ts  # v2 keys, migrate, load/save
 lib/blackboard.mjs    # ESM mirror (optional Node consumers)
+lib/*.test.ts         # vitest unit tests
 ```
 
 Peer: `@opencode/plugin` (provided by OpenCode at runtime).
+
+## Tests
+
+```bash
+cd packages/agent-bus
+npm install
+npm test
+```
+
+Covers multi-board storage isolation, task id resolution across plan versions,
+resource caps (`MAX_FACTS` / `MAX_ARTIFACTS` / events), and handoff compactness.
 
 ## License
 

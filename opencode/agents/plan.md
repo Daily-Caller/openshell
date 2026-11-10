@@ -66,6 +66,40 @@ Rules for agent choice:
 
 All tests and verification commands are `manager-shell`, never `code` or `explore`.
 
+### Security audit goals (tdd-audit)
+
+When the goal is a security / TDD / vulnerability audit, plan **explore-first**:
+
+1. `explore` — detect stack + entrypoints (`audit/stack`, `audit/entrypoints`)
+2. `explore` — live web guidance for that stack (`audit/guidance`)
+3. `explore` — targeted hunt; write `audit/candidate/N` with path evidence
+4. **Blocked** (or a non-agent gate step): Manager presents AUDIT report and waits
+   for user confirm (`fix all` | `fix critical` | `fix N` | `scan only`).
+   Do **not** schedule patch `code` steps before that confirm is in the prompt
+   or board facts.
+5. Per confirmed finding (CRITICAL-first), repeat:
+   - `code` — Red: exploit test only
+   - `manager-shell` — run that test (expect fail)
+   - `code` — Green: minimal patch
+   - `manager-shell` — exploit test pass + suite / agreed regression
+6. Optional `code` — Hardening (stack-relevant) + `manager-shell` verify
+
+Reference skill `tdd-audit` / instruction `tdd-audit.md`. No fixed flaw-catalog
+step — discovery is live via explore.
+
+### Auto delta audit after code (always)
+
+Whenever the plan includes one or more **`code`** steps that edit product code,
+**append** (near the end, after manager-shell verify of those edits):
+
+1. `manager-shell` — list change set (`git status` / `git diff --name-only`)
+2. `explore` — delta security hunt on those paths only (`tdd-audit-delta-audit`);
+   facts `audit/delta/paths`, `audit/candidate/N`, `audit/delta/complete`
+3. Gate: if CRITICAL/HIGH candidates exist → **Blocked** until user confirm
+   (`fix` / `scan only`); else Done may include “delta audit clean”
+
+Do not omit this because the feature work “looks small.”
+
 If a check command is unknown, first schedule an `explore` (or a short
 `manager-shell` that only prints the project’s test entrypoint), then a later
 `manager-shell` with the concrete command. Never write “run the tests” without a

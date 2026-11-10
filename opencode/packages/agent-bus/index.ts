@@ -135,7 +135,7 @@ export default Plugin.define({
         description:
           "Show the current board: id, active plan version, open tasks, and counts. Prefer this over reconstructing state from chat.",
         input: EMPTY_SCHEMA,
-        options: { codemode: true },
+        options: { codemode: true, permission: "bus" },
         execute: async () => {
           try {
             const { registry, board } = await load(ctx)
@@ -151,7 +151,7 @@ export default Plugin.define({
         description:
           "List all boards in the registry (* marks current). Use with bus_use to switch project/session boards.",
         input: EMPTY_SCHEMA,
-        options: { codemode: true },
+        options: { codemode: true, permission: "bus" },
         execute: async () => {
           try {
             const registry = await loadRegistry(ctx)
@@ -186,7 +186,7 @@ export default Plugin.define({
           required: ["board"],
           additionalProperties: false,
         },
-        options: { codemode: true },
+        options: { codemode: true, permission: "bus" },
         execute: async (input, context) => {
           try {
             const body = input as { board: string; create?: boolean }
@@ -207,7 +207,7 @@ export default Plugin.define({
         name: "bus_plan_get",
         description: "Read the active plan on the current board (version, goal, done/blocked criteria).",
         input: EMPTY_SCHEMA,
-        options: { codemode: true },
+        options: { codemode: true, permission: "bus" },
         execute: async () => {
           try {
             const { registry, board } = await load(ctx)
@@ -298,7 +298,7 @@ export default Plugin.define({
           required: ["goal"],
           additionalProperties: false,
         },
-        options: { codemode: true },
+        options: { codemode: true, permission: "bus" },
         execute: async (input, context) => {
           try {
             const body = input as {
@@ -352,7 +352,7 @@ export default Plugin.define({
           },
           additionalProperties: false,
         },
-        options: { codemode: true },
+        options: { codemode: true, permission: "bus" },
         execute: async (input) => {
           try {
             const { board } = await load(ctx)
@@ -388,7 +388,7 @@ export default Plugin.define({
           required: ["id"],
           additionalProperties: false,
         },
-        options: { codemode: true },
+        options: { codemode: true, permission: "bus" },
         execute: async (input) => {
           try {
             const { board } = await load(ctx)
@@ -421,7 +421,7 @@ export default Plugin.define({
           required: ["title", "agent", "goal"],
           additionalProperties: false,
         },
-        options: { codemode: true },
+        options: { codemode: true, permission: "bus" },
         execute: async (input, context) => {
           try {
             return await mutateBoard(ctx, async (_registry, board) => {
@@ -471,7 +471,7 @@ export default Plugin.define({
           required: ["id"],
           additionalProperties: false,
         },
-        options: { codemode: true },
+        options: { codemode: true, permission: "bus" },
         execute: async (input, context) => {
           try {
             return await mutateBoard(ctx, async (_registry, board) => {
@@ -512,7 +512,7 @@ export default Plugin.define({
           required: ["key", "value"],
           additionalProperties: false,
         },
-        options: { codemode: true },
+        options: { codemode: true, permission: "bus" },
         execute: async (input, context) => {
           try {
             const body = input as { key: string; value: string; task_id?: string }
@@ -540,7 +540,7 @@ export default Plugin.define({
           required: ["key"],
           additionalProperties: false,
         },
-        options: { codemode: true },
+        options: { codemode: true, permission: "bus" },
         execute: async (input) => {
           try {
             const { board } = await load(ctx)
@@ -564,7 +564,7 @@ export default Plugin.define({
           },
           additionalProperties: false,
         },
-        options: { codemode: true },
+        options: { codemode: true, permission: "bus" },
         execute: async (input) => {
           try {
             const { board } = await load(ctx)
@@ -594,7 +594,7 @@ export default Plugin.define({
           required: ["path"],
           additionalProperties: false,
         },
-        options: { codemode: true },
+        options: { codemode: true, permission: "bus" },
         execute: async (input, context) => {
           try {
             return await mutateBoard(ctx, async (_registry, board) => {
@@ -628,7 +628,7 @@ export default Plugin.define({
           required: ["id"],
           additionalProperties: false,
         },
-        options: { codemode: true },
+        options: { codemode: true, permission: "bus" },
         execute: async (input) => {
           try {
             const { board } = await load(ctx)
@@ -644,7 +644,7 @@ export default Plugin.define({
         description:
           "Search the palace for relevant history instead of loading full facts",
         input: EMPTY_SCHEMA,
-        options: { codemode: true },
+        options: { codemode: true, permission: "bus" },
         execute: async () => ok("MemPalace search (proxy): prefers scoped recall from wings over flat facts. If MCP server 'mempalace' not registered, fallback to guidance. Use opencode MCP list to discover."),
       })
 
@@ -653,7 +653,7 @@ export default Plugin.define({
         description:
           "Mine this task result + artifacts into the current wing",
         input: EMPTY_SCHEMA,
-        options: { codemode: true },
+        options: { codemode: true, permission: "bus" },
         execute: async () => ok("MemPalace mine (trigger): if MCP present calls mine tool on current wing; else adds event + guidance. Graceful: result_summary eligible for mining."),
       })
 
@@ -661,7 +661,7 @@ export default Plugin.define({
         name: "bus_prune",
         description: "Prune current board to ~30 newest + important items per category. Saves result.",
         input: EMPTY_SCHEMA,
-        options: { codemode: true },
+        options: { codemode: true, permission: "bus" },
         execute: async (_input, _context) => {
           try {
             return await mutateBoard(ctx, async (registry, board) => {
@@ -693,7 +693,7 @@ export default Plugin.define({
           required: ["confirm"],
           additionalProperties: false,
         },
-        options: { codemode: true },
+        options: { codemode: true, permission: "bus" },
         execute: async (input, context) => {
           try {
             if (!(input as { confirm: boolean }).confirm) {
@@ -711,39 +711,85 @@ export default Plugin.define({
       })
     })
 
-    let lastPlanVer = 0, lastFactCount = 0, lastOpenCount = 0
+    let lastPlanVer = 0, lastFactCount = 0, lastOpenCount = 0, lastAuditSig = ""
     let hookEmitted = false
     const contextHook = await ctx.session.hook("context", async (event) => {
       try {
         const { registry, board } = await load(ctx)
         const open = listTasks(board, { status: ["pending", "running", "blocked"] })
-        if (!board.plan && open.length === 0) return
+        const auditFacts = board.facts.filter((f) => f.key.startsWith("audit/"))
+        const auditCandidates = auditFacts.filter((f) =>
+          f.key.startsWith("audit/candidate/"),
+        ).length
+        const auditFixed = auditFacts.filter((f) =>
+          f.key.startsWith("audit/fixed/"),
+        ).length
+        const hasAudit = auditFacts.length > 0
+        const hasDeltaComplete = auditFacts.some((f) => f.key === "audit/delta/complete")
+        const hasDeltaPaths = auditFacts.some((f) => f.key === "audit/delta/paths")
+        const doneCode = listTasks(board, { status: ["done"] }).filter(
+          (t) => t.agent === "code",
+        )
+        const needsDeltaAudit =
+          doneCode.length > 0 && !hasDeltaComplete && open.length === 0
+        // Idle boards with no plan/tasks/audit stay quiet.
+        if (!board.plan && open.length === 0 && !hasAudit && !needsDeltaAudit) return
         const ver = board.plan ? board.plan.version : 0
         const fc = board.facts.length, oc = open.length
+        const auditSig = hasAudit
+          ? `a=${auditFacts.length}/${auditCandidates}/${auditFixed}${hasDeltaComplete ? "/d" : needsDeltaAudit ? "/needΔ" : ""}`
+          : needsDeltaAudit
+            ? "a=needΔ"
+            : ""
         // Prefer agent id from the hook event when present (shape varies by OpenCode version).
         const agentId = agentFromContextEvent(event)
         const isWorker =
           agentId === "code" ||
           agentId === "explore" ||
           agentId === "plan"
-        if (ver === lastPlanVer && fc === lastFactCount && oc === lastOpenCount) {
+        const unchanged =
+          ver === lastPlanVer &&
+          fc === lastFactCount &&
+          oc === lastOpenCount &&
+          auditSig === lastAuditSig
+        if (unchanged) {
           if (hookEmitted) return
-          event.system.push({ type: "text", text: `bus v${ver} f=${fc} t=${oc}` })
+          event.system.push({
+            type: "text",
+            text: `bus v${ver} f=${fc} t=${oc}${auditSig ? ` ${auditSig}` : ""}`,
+          })
         } else {
-          const header = `bus board=${registry.current} v${ver} facts=${fc} open=${oc}`
+          const header = `bus board=${registry.current} v${ver} facts=${fc} open=${oc}${
+            hasAudit ? ` audit_facts=${auditFacts.length} candidates=${auditCandidates} fixed=${auditFixed}` : ""
+          }${needsDeltaAudit ? " delta_audit=REQUIRED" : ""}`
           const next = open[0]
           const nextHint = next
             ? ` next=${next.id}/${next.agent}`
             : ""
           // Workers finish on bus; Manager must call the subagent tool (not bus-only).
-          const guidance = isWorker
+          let guidance = isWorker
             ? "Worker: load task via bus_task_get; use bus_* for board state; end with bus_task_update done|blocked + result_summary. No further subagents."
             : `Manager: for each open task call bus_handoff then tool subagent(agent=<task.agent>, prompt=handoff). bus_* does not run plan/explore/code.${nextHint}`
+          if (needsDeltaAudit && !isWorker) {
+            guidance +=
+              " AUTO DELTA AUDIT: code tasks finished without audit/delta/complete. List change paths (git diff/status), spawn explore with tdd-audit-delta-audit, write audit/delta/* + candidates, report before final done."
+          } else if (hasAudit && !isWorker) {
+            guidance +=
+              " Audit board active: explore-first discovery; AUDIT report then user confirm before any code patch; keys audit/stack|entrypoints|guidance|candidate/N|fixed/N|delta/*. Skill tdd-audit."
+          } else if (hasAudit && agentId === "explore") {
+            guidance += hasDeltaPaths
+              ? " Delta hunt: audit only audit/delta/paths; write audit/candidate/N and audit/delta/complete."
+              : " Audit hunt: write audit/stack, audit/entrypoints, audit/guidance, audit/candidate/N with path evidence only."
+          } else if (hasAudit && agentId === "code") {
+            guidance +=
+              " Audit fix: one Red or Green goal; read audit/candidate/N; no prod edits in Red."
+          }
           const text = hookEmitted
-            ? `bus v${ver} f=${fc} t=${oc}${nextHint}`
+            ? `bus v${ver} f=${fc} t=${oc}${nextHint}${auditSig ? ` ${auditSig}` : ""}`
             : `${header}\n${guidance}`
           event.system.push({ type: "text", text })
           lastPlanVer = ver; lastFactCount = fc; lastOpenCount = oc
+          lastAuditSig = auditSig
           hookEmitted = true
         }
       } catch (e) {

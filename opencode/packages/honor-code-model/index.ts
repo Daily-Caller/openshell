@@ -1,8 +1,13 @@
 /**
  * honor-code-model — OpenCode plugin.
  *
- * When a child (subagent) session is created, switch it to the model declared
- * on that agent's frontmatter / config so code/plan do not inherit manager's model.
+ * Child (subagent) sessions often inherit the parent session model. This plugin
+ * forces the model declared on the agent (opencode.json / agent md) so plan/code
+ * use MODEL_PLAN / MODEL_CODE instead of manager's MODEL_MANAGER.
+ *
+ * Primary path: session.hook("experimental.model.resolve") — runs before each
+ * generation and mutates the request model.
+ * Backup: session.created → session.switchModel for UI/session selection.
  *
  * Debug: HONOR_CODE_MODEL_DEBUG=1
  */
@@ -15,28 +20,43 @@ function log(...args: unknown[]) {
 	if (LOG) console.log("[honor-code-model]", ...args)
 }
 
-/** Pull sessionID / parent / agent off either v2 `data` or legacy `properties`. */
-function sessionCreatedFields(event: {
-	type?: string
-	data?: Record<string, unknown>
-	properties?: Record<string, unknown>
-}): { sessionID?: string; parentID?: string; agentID?: string } {
-	const bag =
-		(event.data as Record<string, unknown> | undefined) ??
-		(event.properties as Record<string, unknown> | undefined) ??
+function asRecord(v: unknown): Record<string, unknown> | undefined {
+	return v && typeof v === "object" ? (v as Record<string, unknown>) : undefined
+}
+
+/** Pull sessionID / parent / agent off v2 event shapes (flat, data, properties, info). */
+function sessionCreatedFields(event: unknown): {
+	sessionID?: string
+	parentID?: string
+	agentID?: string
+	model?: unknown
+} {
+	const root = asRecord(event) ?? {}
+	const data = asRecord(root.data) ?? {}
+	const props = asRecord(root.properties) ?? {}
+	const info =
+		asRecord(data.info) ??
+		asRecord(props.info) ??
+		asRecord(root.info) ??
 		{}
-	const info = (bag.info as Record<string, unknown> | undefined) ?? bag
-	const sessionID =
-		(bag.sessionID as string | undefined) ??
-		(info.id as string | undefined) ??
-		(info.sessionID as string | undefined)
-	const parentID =
-		(bag.parentID as string | undefined) ?? (info.parentID as string | undefined)
-	const agentID =
-		(bag.agent as string | undefined) ??
-		(bag.agentID as string | undefined) ??
-		(info.agent as string | undefined)
-	return { sessionID, parentID, agentID }
+
+	const pick = (...keys: string[]): string | undefined => {
+		for (const bag of [data, props, info, root]) {
+			for (const k of keys) {
+				const v = bag[k]
+				if (typeof v === "string" && v.length > 0) return v
+			}
+		}
+		return undefined
+	}
+
+	const sessionID = pick("sessionID", "id")
+	const parentID = pick("parentID")
+	const agentID = pick("agent", "agentID")
+	const model =
+		data.model ?? props.model ?? info.model ?? root.model
+
+	return { sessionID, parentID, agentID, model }
 }
 
 function agentModel(agent: unknown): NormalizedModel | undefined {
@@ -44,7 +64,6 @@ function agentModel(agent: unknown): NormalizedModel | undefined {
 	const root = agent as Record<string, unknown>
 	const info = (root.data as Record<string, unknown> | undefined) ?? root
 
-	// Try common locations: model, modelID, or nested under config/settings
 	const model =
 		info.model ??
 		info.modelID ??
@@ -53,14 +72,101 @@ function agentModel(agent: unknown): NormalizedModel | undefined {
 
 	if (!model) return undefined
 	return normalizeModel(
-		model as string | { providerID: string; modelID?: string; id?: string; variant?: string },
+		model as string | { providerID: string; modelID?: string; id?: string; model?: string; variant?: string },
 	)
+}
+
+function toRef(m: NormalizedModel): { providerID: string; id: string; variant?: string } {
+	const ref: { providerID: string; id: string; variant?: string } = {
+		providerID: m.providerID,
+		id: m.id,
+	}
+	if (m.variant !== undefined) ref.variant = m.variant
+	return ref
+}
+
+async function desiredModelForAgent(
+	ctx: {
+		agent: { get: (input: { agentID: string }) => Promise<unknown> }
+		config?: { get?: () => Promise<unknown> }
+	},
+	agentID: string,
+): Promise<NormalizedModel | undefined> {
+	try {
+		const agentResp = await ctx.agent.get({ agentID })
+		if (LOG) console.log("[honor-code-model] agent.get", agentID, JSON.stringify(agentResp))
+		let desired = agentModel(agentResp)
+		if (desired?.id && desired.providerID) return desired
+
+		const cfg = (await ctx.config?.get?.()) as
+			| { agents?: Record<string, { model?: unknown }> }
+			| undefined
+		const entry = cfg?.agents?.[agentID]
+		if (entry?.model) {
+			desired = normalizeModel(
+				entry.model as string | { providerID: string; modelID?: string; id?: string; model?: string },
+			)
+			if (desired?.id && desired.providerID) return desired
+		}
+	} catch (err) {
+		log("desiredModelForAgent failed", agentID, err)
+	}
+	return undefined
 }
 
 export default Plugin.define({
 	id: "honor-code-model",
 	async setup(ctx) {
+		const disposers: Array<() => void | Promise<void>> = []
+
+		// --- Primary: rewrite model on every agent generation ---
+		try {
+			const reg = await ctx.session.hook(
+				"experimental.model.resolve",
+				async (input) => {
+					// Only the main agent loop (not title/compaction helpers).
+					if (input.kind !== "primary") return
+					const agentID = String(input.agent ?? "")
+					if (!agentID) return
+
+					const desired = await desiredModelForAgent(ctx, agentID)
+					if (!desired?.id || !desired.providerID) {
+						log("model.resolve: no agent model", { agentID })
+						return
+					}
+
+					const current = normalizeModel(
+						input.model as {
+							providerID: string
+							id?: string
+							modelID?: string
+							model?: string
+						},
+					)
+					if (modelsEqual(current, desired)) {
+						log("model.resolve: already correct", { agentID, model: desired })
+						return
+					}
+
+					log("model.resolve: override", {
+						agentID,
+						from: current,
+						to: desired,
+					})
+					input.model = toRef(desired)
+				},
+			)
+			disposers.push(() => reg.dispose())
+		} catch (err) {
+			console.warn(
+				"[honor-code-model] experimental.model.resolve hook unavailable:",
+				err,
+			)
+		}
+
+		// --- Backup: switch session model when a child session is created ---
 		const controller = new AbortController()
+		disposers.push(() => controller.abort())
 
 		void (async () => {
 			try {
@@ -69,31 +175,43 @@ export default Plugin.define({
 				})) {
 					if (event.type !== "session.created") continue
 
-					const { sessionID, parentID, agentID } = sessionCreatedFields(
-						event as {
-							type?: string
-							data?: Record<string, unknown>
-							properties?: Record<string, unknown>
-						},
-					)
+					const { sessionID, parentID, agentID, model: createdModel } =
+						sessionCreatedFields(event)
 
-					log("session.created", { sessionID, parentID, agentID })
+					log("session.created", { sessionID, parentID, agentID, createdModel })
 
-					if (!sessionID || !parentID) continue
+					// Child sessions have a parent; still try switch when agent is set.
+					if (!sessionID) continue
+					if (!parentID && !agentID) continue
 
 					try {
 						let resolvedAgent = agentID
 						let currentModel: NormalizedModel | undefined
 
+						if (createdModel) {
+							currentModel = normalizeModel(
+								createdModel as string | {
+									providerID: string
+									id?: string
+									modelID?: string
+									model?: string
+								},
+							)
+						}
+
 						const info = await ctx.session.get({ sessionID })
+						const infoRec = asRecord(info) ?? {}
 						resolvedAgent =
 							resolvedAgent ??
-							(info as { agent?: string }).agent ??
-							(info as { agentID?: string }).agentID
-						if ((info as { model?: unknown }).model) {
+							(typeof infoRec.agent === "string" ? infoRec.agent : undefined) ??
+							(typeof infoRec.agentID === "string" ? infoRec.agentID : undefined)
+						if (infoRec.model && !currentModel) {
 							currentModel = normalizeModel(
-								(info as { model: string | { providerID: string; id?: string; modelID?: string } })
-									.model,
+								infoRec.model as string | {
+									providerID: string
+									id?: string
+									modelID?: string
+								},
 							)
 						}
 
@@ -102,22 +220,8 @@ export default Plugin.define({
 							continue
 						}
 
-						const agentResp = await ctx.agent.get({ agentID: resolvedAgent })
-						if (LOG) console.log("[honor-code-model] agent.get raw", JSON.stringify(agentResp))
-						let desired = agentModel(agentResp)
-
-						// Fallback: read from top-level config agents map (opencode.json)
-						if (!desired || !desired.id || !desired.providerID) {
-							try {
-								const cfg: any = await (ctx as any).config?.get?.()
-								const agentEntry = cfg?.agents?.[resolvedAgent]
-								if (agentEntry?.model) {
-									desired = normalizeModel(agentEntry.model)
-								}
-							} catch {}
-						}
-
-						if (!desired || !desired.id || !desired.providerID) {
+						const desired = await desiredModelForAgent(ctx, resolvedAgent)
+						if (!desired?.id || !desired.providerID) {
 							log("skip: agent has no model", { agent: resolvedAgent })
 							continue
 						}
@@ -130,7 +234,7 @@ export default Plugin.define({
 						log("switchModel", { sessionID, model: desired })
 						await ctx.session.switchModel({
 							sessionID,
-							model: desired,
+							model: toRef(desired),
 						})
 					} catch (err) {
 						console.error("[honor-code-model] failed to honor agent model", err)
@@ -143,8 +247,10 @@ export default Plugin.define({
 			}
 		})()
 
-		return () => {
-			controller.abort()
+		return async () => {
+			for (const d of disposers.splice(0)) {
+				await d()
+			}
 		}
 	},
 })
