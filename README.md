@@ -3,7 +3,8 @@
 License: [MIT](LICENSE) © 2026 The Daily Caller
 
 This is a standard environment for working on our projects using Opencode
-inside an Openshell sandbox.
+inside an Openshell sandbox. The desk under `opencode/` is **native to this
+repo** (not a submodule). Commit and push only `DailyCaller/openshell`.
 
 The bot is able to work freely within the sandbox constraints, but cannot write
 to the outside world.  Git commits must be reviewed and published by the user.

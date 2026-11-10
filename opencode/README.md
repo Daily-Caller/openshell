@@ -4,6 +4,10 @@ OpenCode v2 harness: `manager` runs `plan`, `explore`, and `code`.
 Child sessions take the model from their agent config via `honor-code-model`
 (`session.switchModel` on `session.created`).
 
+This tree is **part of the openshell repo** (vendored desk, not a git submodule).
+`git` from here resolves to the openshell root. Do not reintroduce
+`opencode/.git` or a submodule pointer.
+
 License: [MIT](LICENSE) © 2026 The Daily Caller
 
 ## Requirements

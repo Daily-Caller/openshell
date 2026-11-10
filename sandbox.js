@@ -106,7 +106,7 @@ export async function createSandbox(absolutePath, name) {
 		"opencode.json",
 		"cli.json",
 		".gitignore",
-		".git", // submodule gitdir pointer, if present
+		".git", // never bind a nested gitdir into the sandbox
 	];
 	for (const item of opencodeStatic) {
 		const source = join(opencodeHost, item);
