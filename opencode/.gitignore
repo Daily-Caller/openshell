@@ -25,6 +25,3 @@ __pycache__/
 
 # Dependencies
 node_modules/
-
-# Local config (copy from opencode.json.example)
-opencode.json

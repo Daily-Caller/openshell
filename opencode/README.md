@@ -13,21 +13,18 @@ License: [MIT](LICENSE) © 2026 The Daily Caller
 
 ## Setup
 
-From the **openshell** repo root (not only this folder):
+**Config file:** tracked `opencode.json` (models/keys via `{env:…}`, plugins).
+
+When used under **openshell**, env comes from repo-root `user-env` (see
+`user-env.sample`); `sandbox.js` injects it and mounts this tree into the
+sandbox. There is no separate `.env` in this package.
 
 ```bash
-cp user-env.sample user-env   # keys + MODEL_* (gitignored)
-cp opencode/opencode.json.example opencode/opencode.json   # optional local overrides
+# openshell root
+cp user-env.sample user-env
 ```
 
-`sandbox.js` loads `user-env` and injects it into the sandbox. There is no
-separate `opencode/.env` — one env file for the desk.
-
-Config resolves models via `{env:MODEL_*}` and keys via `{env:KEY_*}`.
-`opencode.json` is gitignored; `opencode.json.example` is tracked.
-`sandbox.js` mounts local `opencode.json` when present, otherwise the example
-as `/sandbox/.config/opencode/opencode.json`. Agent markdown is mounted under
-`agents/` on the config dir and project `.opencode/agents/`.
+Standalone OpenCode: export the same `MODEL_*` / `KEY_*` in your environment.
 
 `opencode.json` keeps tab indentation (see `instructions/preserve-whitespace.md`).
 
@@ -79,7 +76,7 @@ opencode service restart
 opencode reload
 ```
 
-Plugins are relative to the config file (see `opencode.json.example`):
+Plugins are relative to the config file (see `opencode.json`):
 
 ```json
 "plugins": ["./packages/agent-bus", "./packages/honor-code-model"]
@@ -137,11 +134,11 @@ agents/                       # manager, plan, code, explore
 packages/agent-bus/           # blackboard plugin
 packages/honor-code-model/    # child-session model switch
 instructions/                 # preserve-whitespace, desk-landmarks
-opencode.json.example         # models/keys via {env:*}; plugins (copy → opencode.json)
+opencode.json                 # models/keys via {env:*}; plugins (tracked)
 LICENSE
 ```
 
-Env lives at repo root: `user-env` / `user-env.sample` (not under `opencode/`).
+Under openshell, env is repo-root `user-env` / `user-env.sample`.
 
 ### Load a package elsewhere
 

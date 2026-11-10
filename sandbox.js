@@ -92,8 +92,7 @@ export async function createSandbox(absolutePath, name) {
 	// are skipped. Host-only mutable state (service.json, cli.json) is never
 	// mounted so the image's writable layer stays usable.
 	//
-	// opencode.json is gitignored; prefer local file, else the tracked example
-	// mounted as opencode.json so the container always has a config.
+	// Tracked opencode.json (and agents/, packages/, …) bind-mounted read-only.
 	const opencodeHost = join(dirname(fromFileUrl(import.meta.url)), "opencode");
 	const opencodeTarget = "/sandbox/.config/opencode";
 	const opencodeStatic = [
@@ -104,6 +103,7 @@ export async function createSandbox(absolutePath, name) {
 		"prompts",
 		"instructions",
 		"packages",
+		"opencode.json",
 		"cli.json",
 		".gitignore",
 		".git", // submodule gitdir pointer, if present
@@ -123,31 +123,6 @@ export async function createSandbox(absolutePath, name) {
 			target: `${opencodeTarget}/${item}`,
 			read_only: true,
 		});
-	}
-	{
-		const localCfg = join(opencodeHost, "opencode.json");
-		const exampleCfg = join(opencodeHost, "opencode.json.example");
-		let cfgSource = null;
-		try {
-			await Deno.stat(localCfg);
-			cfgSource = localCfg;
-		} catch (e) {
-			if (!(e instanceof Deno.errors.NotFound)) throw e;
-			try {
-				await Deno.stat(exampleCfg);
-				cfgSource = exampleCfg;
-			} catch (e2) {
-				if (!(e2 instanceof Deno.errors.NotFound)) throw e2;
-			}
-		}
-		if (cfgSource) {
-			config.docker.mounts.push({
-				type: "bind",
-				source: cfgSource,
-				target: `${opencodeTarget}/opencode.json`,
-				read_only: true,
-			});
-		}
 	}
 
 	// Discovery surface (agents + instructions) at every path OpenCode merges:
