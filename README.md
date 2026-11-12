@@ -30,6 +30,14 @@ opencode debug agents
 # manager → MODEL_MANAGER, plan/code → MODEL_PLAN/CODE, explore → MODEL_EXPLORE
 ```
 
+## Docker (DooD)
+
+CLI only in the image (`docker-ce-cli`, no dockerd). At create time `sandbox.js`
+binds host `/var/run/docker.sock` when present (gateway needs
+`enable_bind_mounts = true`). Sock access equals host-engine control — trusted
+desks only. Details: skill **`docker`**
+([opencode/packages/docker/skills/docker/SKILL.md](opencode/packages/docker/skills/docker/SKILL.md)).
+
 ## Startup
 
 ### Command Line

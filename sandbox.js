@@ -1,4 +1,4 @@
-#!/usr/bin/env -S deno run --allow-read --allow-run
+#!/usr/bin/env -S deno run --allow-read --allow-run --allow-env
 
 import { dirname, fromFileUrl, join } from "jsr:@std/path";
 
@@ -57,6 +57,11 @@ export async function createSandbox(absolutePath, name) {
 
 	if (!config.docker || !Array.isArray(config.docker.mounts)) {
 		throw new Error("Invalid driver-config.json: missing docker.mounts array");
+	}
+
+	// Drop doc-only keys (e.g. _comment_*) so the gateway only sees runtime config.
+	for (const key of Object.keys(config)) {
+		if (key.startsWith("_")) delete config[key];
 	}
 
 	config.docker.mounts.push({
@@ -178,6 +183,26 @@ export async function createSandbox(absolutePath, name) {
 		);
 	}
 
+	const dockerSock = "/var/run/docker.sock";
+	try {
+		await Deno.stat(dockerSock);
+		config.docker.mounts.push({
+			type: "bind",
+			source: dockerSock,
+			target: "/var/run/docker.sock",
+			read_only: false,
+		});
+	} catch (e) {
+		if (e instanceof Deno.errors.NotFound) {
+			console.error(
+				`Warning: host ${dockerSock} not found; skipping Docker socket bind. ` +
+					`Start the host Docker engine and recreate the sandbox for DooD.`,
+			);
+		} else {
+			throw e;
+		}
+	}
+
 	const jsonString = JSON.stringify(config);
 
 	const image = `openshell-sandbox-${name}`;
@@ -224,53 +249,6 @@ export async function createSandbox(absolutePath, name) {
 
 	const { code } = await cmd.output();
 	if (code !== 0) return code;
-
-	// Create already got --env flags, but the OpenCode *service* daemon keeps its
-	// own env map. Push user-env via `opencode service set env`, then restart.
-	const warmScript = [
-		"set -e",
-		"UE=/sandbox/.config/opencode/user-env",
-		"if [ -f \"$UE\" ]; then",
-		"  while IFS= read -r line || [ -n \"$line\" ]; do",
-		"    case \"$line\" in ''|\\#*) continue ;; esac",
-		"    case \"$line\" in *=*) ;; *) continue ;; esac",
-		"    key=${line%%=*}; val=${line#*=}",
-		"    key=$(echo \"$key\" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')",
-		"    val=$(echo \"$val\" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')",
-		"    [ -z \"$key\" ] || [ -z \"$val\" ] && continue",
-		"    opencode service set env \"$key\" \"$val\" >/dev/null || true",
-		"  done < \"$UE\"",
-		"  set -a; . \"$UE\"; set +a",
-		"fi",
-		"opencode service stop >/dev/null 2>&1 || true",
-		"opencode service start",
-		"opencode debug agents 2>/dev/null | grep -q '\"id\": \"manager\"' \\",
-		"  || opencode debug agents 2>/dev/null | grep -q '\"id\":\"manager\"' \\",
-		"  || { echo \"Warning: manager agent not loaded. Check user-env MODEL_*\" >&2; exit 0; }",
-		'echo "OpenCode service ready (manager agent loaded)."',
-	].join("\n");
-
-	const warm = await new Deno.Command("openshell", {
-		args: [
-			"sandbox",
-			"exec",
-			name,
-			"--",
-			"bash",
-			"-lc",
-			warmScript,
-		],
-		stdin: "null",
-		stdout: "inherit",
-		stderr: "inherit",
-	}).output();
-	if (warm.code !== 0) {
-		console.error(
-			`Warning: could not warm-start OpenCode service in sandbox "${name}" (exit ${warm.code}). ` +
-				`Inside the sandbox run:\n` +
-				`  set -a && . /sandbox/.config/opencode/user-env && set +a && opencode service restart`,
-		);
-	}
 
 	return 0;
 }

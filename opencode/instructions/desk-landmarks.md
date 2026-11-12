@@ -34,6 +34,8 @@ bind-mounted to mirrors (same inode): `.opencode/agents/`,
 | Per-agent models | `MODEL_MANAGER` / `"agents"` | `opencode.json` / `user-env.sample` (repo root) |
 | Plugin load paths | `"./packages/agent-bus"` | `opencode.json` → `plugins` |
 | TDD Remediation skill | `explore-first` / `name: TDD Remediation Protocol` | `packages/tdd-audit/skills/tdd-audit/SKILL.md` |
+| Docker skill (DooD) | `name: Docker` / `docker.sock` | `packages/docker/skills/docker/SKILL.md` |
+| Docker plugin | `id: "docker"` | `packages/docker` (skill registration; no tools yet) |
 | Audit desk instruction | `TDD security audit (desk wiring)` | `instructions/tdd-audit.md` (loaded in opencode.json) |
 | Audit board facts | `audit/candidate/` | explore writes; Manager confirms before code |
 | Delta audit (auto) | `audit/delta/complete` | required after code edits; skill `tdd-audit-delta-audit` |
