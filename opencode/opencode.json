@@ -133,11 +133,13 @@
 	"plugins": [
 		"./packages/agent-bus",
 		"./packages/honor-code-model",
-		"./packages/tdd-audit"
+		"./packages/tdd-audit",
+		"./packages/docker"
 	],
 
 	"skills": [
-		"./packages/tdd-audit/skills"
+		"./packages/tdd-audit/skills",
+		"./packages/docker/skills"
 	],
 
 	"warming": true

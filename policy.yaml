@@ -19,6 +19,7 @@ filesystem_policy:
     - /sandbox
     - /tmp
     - /dev/null
+    - /var/run/docker.sock
 
 landlock:
   compatibility: best_effort
@@ -197,6 +198,25 @@ network_policies:
     binaries:
       - { path: /usr/local/bin/spacexai }
       - { path: /usr/bin/node }
+
+  docker_registries:
+    name: docker-registries
+    endpoints:
+      - { host: registry-1.docker.io, port: 443 }
+      - { host: auth.docker.io, port: 443 }
+      - { host: registry.docker.io, port: 443 }
+      - { host: index.docker.io, port: 443 }
+      - { host: production.cloudflare.docker.com, port: 443 }
+      - { host: ghcr.io, port: 443 }
+      - { host: gcr.io, port: 443 }
+      - { host: "*.gcr.io", port: 443 }
+      - { host: "*.pkg.dev", port: 443 }
+      - { host: quay.io, port: 443 }
+      - { host: public.ecr.aws, port: 443 }
+      - { host: registry.k8s.io, port: 443 }
+      - { host: mcr.microsoft.com, port: 443 }
+    binaries:
+      - { path: /usr/bin/docker }
 
   # --- Agent public internet ---
   # Intent: give primary agent binaries broad access to the *public* internet

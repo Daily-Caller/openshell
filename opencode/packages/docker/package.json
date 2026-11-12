@@ -1,0 +1,26 @@
+{
+	"name": "opencode-docker",
+	"version": "1.0.0",
+	"description": "OpenCode thin plugin: docker skill (DooD safety + preferred CLI usage)",
+	"type": "module",
+	"license": "MIT",
+	"author": "The Daily Caller",
+	"keywords": [
+		"opencode",
+		"plugin",
+		"docker",
+		"skill"
+	],
+	"main": "./index.ts",
+	"exports": {
+		".": "./index.ts"
+	},
+	"files": [
+		"index.ts",
+		"skills/",
+		"README.md"
+	],
+	"engines": {
+		"node": ">=18"
+	}
+}

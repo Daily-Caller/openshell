@@ -90,6 +90,25 @@ RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
     apt-get update && apt-get install -y --no-install-recommends gh && \
     rm -rf /var/lib/apt/lists/*
 
+# Docker CLI only (opt-in Docker-outside-of-Docker). Pin docker-ce-cli +
+# compose plugin; never install docker-ce / containerd / dockerd — host sock
+# is mounted at runtime. docker group GID 117 matches this host's docker.sock.
+RUN install -m 0755 -d /etc/apt/keyrings && \
+    curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
+        -o /etc/apt/keyrings/docker.asc && \
+    chmod a+r /etc/apt/keyrings/docker.asc && \
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable" \
+        > /etc/apt/sources.list.d/docker.list && \
+    apt-get update && apt-get install -y --no-install-recommends \
+        docker-ce-cli=5:29.9.3-1~ubuntu.24.04~noble \
+        docker-compose-plugin=5.7.1-1~ubuntu.24.04~noble \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -f -g 117 docker || true \
+    && usermod -aG docker sandbox \
+    && command -v dockerd >/dev/null 2>&1 && exit 1 || true \
+    && docker --version \
+    && docker compose version
+
 # Install Claude CLI via native installer (npm method is deprecated)
 RUN curl -fsSL https://claude.ai/install.sh | bash \
     && cp /root/.local/bin/claude /usr/local/bin/claude \
