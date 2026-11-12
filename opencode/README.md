@@ -64,7 +64,18 @@ MODEL_SMALL=google/gemini-3.5-flash-lite
 
 Keep `user-env` in sync with repo-root `user-env.sample` (multi-provider cost mix).
 
-Default agent is `manager`.
+**Default agent is `manager`** (`default_agent` in `opencode.json`; `AGENT_DEFAULT`
+in `user-env.sample`). Do **not** flip the default to built-in `build`. Manager
+**routes/classifies** every turn:
+
+| Path | When | What happens |
+|------|------|--------------|
+| **QUICK** | Single obvious question or edit, **≤1 file**, no coordination | No board. Manager instructs the user to select built-in **`build`** (or start a `build` session) and **stops**. No mid-session auto-switch. |
+| **DESK** | Multi-step / multi-file / plan / audit / coordinated agents | Full cycle: PLAN → DRAIN → VERIFY (see Manager loop). |
+
+Built-in **`build`** remains available in the agent picker for direct coding. It
+does not use the desk bus. Prefer starting a `build` session (or switching
+primary to `build`) for QUICK work; leave `default_agent: manager` for desk runs.
 
 Project agents load from `.opencode/` (gitignored):
 
@@ -119,34 +130,60 @@ next to `packages/`, so the same relative paths work on host and in Docker.
 
 Manager, plan, explore, and code share plugin storage (`agent-bus/board`): a
 multi-board registry with one **current** board. Most `bus_*` ops hit current.
-Legacy single-board payloads load as `default`.
+Legacy single-board payloads load as `default`. **The board is the source of
+truth** — chat markdown is optional summary only.
 
-- `bus_status` — current board id, plan, open tasks
+- `bus_status` — current board id, plan, open tasks (`Open: none` when drained)
 - `bus_list` / `bus_use` — list boards; switch or create current
-- `bus_plan_set` / `bus_plan_get` — versioned plan; optional `project` switches/creates that board; replace needs `supersede_reason`
+- `bus_plan_set` / `bus_plan_get` — versioned plan; **Plan owns** `bus_plan_set`
+  with full `tasks[]` (Manager fallback only after one re-prompt if still
+  `Open: none`); optional `project` switches/creates that board; replace needs
+  `supersede_reason`
 - `bus_task_*` — task lifecycle with status transitions
 - `bus_fact_*` / `bus_artifact_add` — findings and output paths
 - `bus_handoff` — short spawn payload from a `task_id`
 - `bus_clear` — wipe current board only (`confirm: true`)
 
-Subagents load context with `bus_task_get` on the current board. Manager picks
-the board before spawn (`bus_use` or `project` on plan set), then passes
-`task_id` and a short handoff.
+**Workers (code/explore):** first tool calls = `bus_task_get` (+ `bus_fact_list`
+as needed); end with `bus_task_update` `done`|`blocked` + `result_summary`.
+Board access is **`bus_*` only** — no shell/fs hacks on `agent-bus/v2`, sqlite,
+or plugin storage.
+
+Manager picks the board before spawn (`bus_use` or `project` on plan set), then
+passes `task_id` and full `bus_handoff` text. The context hook injects a **DRAIN**
+line every Manager turn while open tasks remain and forbids proceed check-ins.
+
+### Compaction (long desk runs)
+
+OpenCode may replace older chat with a summary when context fills up. **The
+board is the source of truth across compaction; chat is not.** After a compact,
+Manager must re-read the live board (`bus_status` / open tasks) rather than
+trust the summary alone. The agent-bus context hook still injects DRAIN from
+the live board on every Manager turn while work is open.
+
+Desk defaults in `opencode.json`:
+
+- `compaction.auto: true` — compact near the context limit
+- `compaction.keep.tokens: 24000` — keep enough recent turns for manager-heavy
+  runs (default is 15k; raise further if needed)
+- `agents.compaction.system` — summary must retain board id, plan version, open
+  task ids/agents, next handoff, Blocked reasons, and audit keys
 
 ## Agents
 
 | Agent | Mode | Model env | Role |
 |-------|------|-----------|------|
-| `manager` | primary | `MODEL_MANAGER` | Runs the desk; shell tests; talks to the user |
-| `plan` | subagent | `MODEL_PLAN` | Ordered steps with Done/Blocked criteria |
+| `manager` | primary (**default**) | `MODEL_MANAGER` | Desk orchestrator; classifies QUICK→`build` vs DESK; shell tests |
+| `build` | primary (built-in) | `MODEL_DEFAULT` | QUICK path: direct coding; no bus/desk; select when Manager routes you here |
+| `plan` | subagent | `MODEL_PLAN` | Ordered steps with Done/Blocked criteria; must `bus_plan_set` |
 | `code` | subagent | `MODEL_CODE` | One closed-ended goal |
 | `explore` | subagent | `MODEL_EXPLORE` | Read-only research (local + web; scratch under `/sandbox/tmp-scratch`) |
 
 ### Permissions
 
-- **manager**: no edit; shell ask; question allow (Blocked only by policy); spawn `explore` / `code` / `plan` only
-- **plan**: no edit; shell ask; no subagents
-- **code**: edit ok; shell ask; no subagents; no user questions
+- **manager**: no edit; shell ask; question allow (User talk gate / Blocked only by policy); spawn `explore` / `code` / `plan` only
+- **plan**: no edit; shell ask; no subagents; **must** `bus_plan_set` (board write allowed; no `bus_clear` / `bus_use`)
+- **code** / **explore**: workers; `bus_task_get` first / `bus_task_update` end; board via `bus_*` only; no subagents; no user questions (`code` may edit; `explore` is read-only on the project tree)
 
 ## Layout
 
@@ -179,12 +216,40 @@ Details: [packages/agent-bus/README.md](packages/agent-bus/README.md),
 
 ## Manager loop
 
-1. Answer pure questions directly.
-2. For work: select board (`bus_list` / `bus_use` or `project`) → **plan** once → `bus_plan_set` (seed tasks).
-3. Run open tasks via **explore** / **code** (parallel explore when independent; max 6 code steps per cycle). Spawn with `bus_handoff` / `task_id` on the current board. Each spawn is a **new** child session (never reuse/continue a prior subagent session).
-4. Manager runs tests via shell; records failure signatures on fail.
-5. Pass → final report and stop. Fail → one re-plan + `bus_plan_set` with `supersede_reason`, then resume.
-6. Stop on repeated identical failure signature, plan-cycle cap (3), or Blocked.
+State machine (DESK): `ROUTE → QUICK | DESK` then
+`DESK → PLAN → DRAIN → VERIFY → REPORT | REPLAN | BLOCKED`.
+`default_agent` stays **manager**; route/classify does not flip the session default to
+`build`.
+
+1. **ROUTE** first: **QUICK** vs **DESK** (see table above).
+   - **QUICK** → refuse the desk; instruct user to select built-in **`build`**
+     (or start a `build` session); **stop** (no board, no mid-session auto-switch).
+   - **DESK** → full cycle only. **No direct solving** (no edit/implement in chat).
+2. **PLAN** (DESK once per cycle): select board (`bus_list` / `bus_use` or
+   `project`) → spawn **plan** once. **Plan owns the board** — Plan **MUST**
+   call **`bus_plan_set`** with full `tasks[]` (title, agent, goal, acceptance,
+   inputs). Manager verifies open tasks; if still **Open: none**, one re-prompt
+   to Plan; **fallback** Manager `bus_plan_set` only after that.
+3. **DRAIN** until **Open: none**: hard loop — no pause for permission.
+   - Run open tasks via **explore** / **code** (≤3 parallel explore; ≤6 code per
+     cycle). Spawn with full `bus_handoff` / `task_id` on the current board.
+   - Each spawn is a **new** child session (never reuse/continue a prior
+     subagent session).
+   - **`manager-shell`** tasks stay **inside DRAIN**: Manager runs the commands
+     via shell, records outcome, continues.
+   - **Never** ask “should I proceed?”, “continue to next task?”, or any
+     **proceed check-in**. Bus tools only store state — handoff without
+     `subagent` (or shell for manager-shell) means nothing ran.
+4. **VERIFY**: Manager runs done-criteria / tests via shell; records failure
+   signatures on fail.
+5. Pass → auto delta-audit when code edited → final **REPORT** and stop.
+   Fail → one re-plan + `bus_plan_set` with `supersede_reason`, then resume DRAIN
+   (max 3 plan→DRAIN→VERIFY cycles).
+6. Stop only on **Open: none** + criteria met, **Blocked** (secrets / product /
+   audit confirm / caps), identical failure signature ×2, or plan-cycle cap.
+
+**User talk gate:** talk to the user only for secrets, product choice, audit
+confirm, or Blocked/final REPORT — not mid-DRAIN proceed prompts.
 
 ## Security audit loop (tdd-audit)
 

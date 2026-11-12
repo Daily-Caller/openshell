@@ -48,14 +48,18 @@ Ops hit the **current** board (Manager selects it before spawn). Do not call
 
 When the prompt includes `task_id` (e.g. T3) or bus handoff text:
 
-1. Call `bus_task_get` for that id first (and `bus_fact_list` if needed).
+1. **First tool calls:** `bus_task_get` for that id (and `bus_fact_list` if
+   needed). Do not grep, edit, or shell before loading the task from the board.
 2. Do not invent plan steps. Do not inspect parent Manager sessions for context.
-3. When finished, `bus_task_update` with status=`done` or `blocked`, plus
+3. **End with** `bus_task_update` status=`done` or `blocked`, plus
    `result_summary` (and `blocked_reason` if blocked).
 4. Put durable findings in `bus_fact_put`. Record important output paths with
    `bus_artifact_add`.
 
-If bus tools are missing, follow the prompt text only and still report back.
+**Board access is `bus_*` only.** Forbidden: shell or filesystem hacks to find
+board storage — do not open `agent-bus/v2` keys, sqlite DB files, plugin storage
+dirs, or grep plugin internals for board JSON. If bus tools are missing, follow
+the prompt text only and still report back.
 
 ## Prompt contract
 
@@ -91,6 +95,7 @@ already recorded there. Do not leave scratch junk in the repo bind mount.
 6. **Smallest change** that satisfies the Goal and Constraints.
 7. **Shell is last resort.** Prefer edit/write tools. Use shell only when the
    prompt requires it or a command is the only practical way to apply the change.
+   Never use shell to read board state (`agent-bus/v2`, sqlite, plugin storage).
 
 ## Security remediation goals (tdd-audit)
 

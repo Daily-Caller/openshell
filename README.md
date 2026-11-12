@@ -14,11 +14,6 @@ to the outside world.  Git commits must be reviewed and published by the user.
 Copy `user-env.sample` to `user-env` and put in your API key(s) and set models
 accordingly.
 
-**Load order matters.** OpenCode’s background service resolves
-`opencode.json` `{env:MODEL_*}` / `{env:KEY_*}` from **its own process env**.
-If the service starts before `user-env` is available, `manager` / `code` are
-skipped as invalid and **subagents never spawn**.
-
 `sandbox.js` mounts `user-env`, runs `opencode service set env …` for each
 key, and restarts the service on create. After editing `user-env` inside an
 existing sandbox:

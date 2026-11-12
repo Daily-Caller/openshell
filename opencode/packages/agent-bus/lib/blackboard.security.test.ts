@@ -10,6 +10,7 @@ import {
   pruneBoard,
   renderHandoff,
   renderStatus,
+  renderContextHookText,
   setPlan,
   upsertTask,
   MAX_FACTS,
@@ -172,5 +173,119 @@ describe("Blackboard — task model field", () => {
       model: "xai/grok-4.3",
     })
     expect(ok.model).toBe("xai/grok-4.3")
+  })
+})
+
+describe("Blackboard — drain hook / handoff / status", () => {
+  it("Manager open>0 always gets full DRAIN line (not stub)", () => {
+    const open = [
+      { id: "T3", agent: "code" },
+      { id: "T4", agent: "explore" },
+    ]
+    const first = renderContextHookText({
+      boardId: "agent-fixes",
+      planVersion: 1,
+      factCount: 5,
+      open,
+      agentId: "manager",
+    })
+    const second = renderContextHookText({
+      boardId: "agent-fixes",
+      planVersion: 1,
+      factCount: 5,
+      open,
+      agentId: "manager",
+      compact: true, // even if caller wrongly sets compact, open>0 wins
+    })
+    for (const text of [first, second]) {
+      expect(text).toBeTruthy()
+      expect(text!).toContain("DRAIN: open=2 next=T3/code")
+      expect(text!).toContain("bus_handoff → subagent")
+      expect(text!).toContain("do not ask user to proceed")
+      expect(text!).toContain("do not stop")
+      expect(text!).not.toMatch(/^bus v\d+ f=\d+ t=\d+$/m)
+    }
+  })
+
+  it("open=0 compact is short stub only", () => {
+    const stub = renderContextHookText({
+      boardId: "default",
+      planVersion: 2,
+      factCount: 3,
+      open: [],
+      agentId: "manager",
+      compact: true,
+    })
+    expect(stub).toBe("bus v2 f=3 t=0")
+  })
+
+  it("Plan worker hook mandates bus_plan_set with tasks[] even before a plan exists", () => {
+    const nag = renderContextHookText({
+      boardId: "default",
+      planVersion: 0,
+      factCount: 0,
+      open: [],
+      agentId: "plan",
+    })
+    expect(nag).toBeTruthy()
+    expect(nag!).toContain("MUST call bus_plan_set")
+    expect(nag!).toContain("tasks[]")
+    // Manager on fully idle board stays quiet
+    expect(
+      renderContextHookText({
+        boardId: "default",
+        planVersion: 0,
+        factCount: 0,
+        open: [],
+        agentId: "manager",
+      }),
+    ).toBeNull()
+  })
+
+  it("code/explore workers are told to finish with bus_task_update until terminal", () => {
+    const text = renderContextHookText({
+      boardId: "default",
+      planVersion: 1,
+      factCount: 1,
+      open: [{ id: "T1", agent: "code" }],
+      agentId: "code",
+    })
+    expect(text!).toContain("bus_task_update")
+    expect(text!).toContain("until terminal")
+  })
+
+  it("handoff keeps MANAGER_NEXT and forbids proceed check-in", () => {
+    const board = getCurrentBoard(emptyRegistry())
+    board.tasks.push({
+      id: "T1",
+      plan_version: 1,
+      title: "t",
+      agent: "explore",
+      status: "pending",
+      goal: "g",
+      updated_at: 0,
+    })
+    const handoff = renderHandoff(board, "T1")
+    expect(handoff).toContain("MANAGER_NEXT:")
+    expect(handoff).toContain('agent="explore"')
+    expect(handoff).toContain("Do not ask the user whether to continue.")
+  })
+
+  it("renderStatus includes drain=CONTINUE|IDLE and no-proceed when open", () => {
+    const board = getCurrentBoard(emptyRegistry())
+    setPlan(board, { goal: "g", actor: "manager" })
+    expect(renderStatus(board, "default")).toContain("drain=IDLE")
+
+    upsertTask(board, {
+      id: "T1",
+      title: "work",
+      agent: "code",
+      goal: "do it",
+      status: "pending",
+    })
+    const status = renderStatus(board, "default")
+    expect(status).toContain("drain=CONTINUE")
+    expect(status).toContain("Do not ask the user whether to continue.")
+    expect(status).toContain("Next: bus_handoff T1")
   })
 })

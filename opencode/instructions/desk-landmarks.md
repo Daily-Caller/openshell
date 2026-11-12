@@ -2,13 +2,35 @@
 
 Use these when locating desk machinery. Prefer **grep for the anchor string**, then read the hit — do not invent paths.
 
+Tracked sources live under `opencode/` (this tree). The same agent markdown is
+bind-mounted to mirrors (same inode): `.opencode/agents/`,
+`/sandbox/.opencode/agents/`, `/sandbox/.config/opencode/agents/`. Prefer grepping
+`opencode/agents/` or any mirror — content matches.
+
 | What | Anchor string (grep) | Typical path |
 |------|----------------------|--------------|
-| Agent defs | `mode: primary` / `mode: subagent` | `.opencode/agents/{manager,code,plan,explore}.md` |
-| Fresh child sessions | `This desk always creates a new session` | `agents/manager.md` (same file under config/project mounts) |
-| Manager must spawn | `Prefer spawning agents` / `MUST spawn` | `agents/manager.md`, `packages/agent-bus/index.ts` |
+| Agent defs | `mode: primary` / `mode: subagent` | `opencode/agents/{manager,code,plan,explore}.md` (mirrors under `.opencode/agents/`, config mounts) |
+| Default agent | `default_agent is **manager**` / `"default_agent"` | `agents/manager.md`, `opencode.json`, `user-env.sample` (`AGENT_DEFAULT`) |
+| State machine | `state machine` / `ROUTE → QUICK \| DESK` | `agents/manager.md` |
+| QUICK vs DESK route | `QUICK` / `DESK` / `Refuse the desk` | `agents/manager.md`, `README.md` |
+| QUICK → built-in build | `built-in **build**` / `≤1 file` / `no coordination` | `agents/manager.md`, `README.md`, `opencode.json` → `agents.build` |
+| No proceed check-ins | `should I proceed` / `proceed check-in` | `agents/manager.md`, agent-bus hook (`packages/agent-bus`) |
+| DRAIN until empty | `DRAIN` / `Open: none` | `agents/manager.md`, `README.md`, `packages/agent-bus` context hook |
+| Plan owns the board | `Plan owns the board` / `MUST call \`bus_plan_set\`` | `agents/manager.md`, `agents/plan.md` |
+| Plan writes tasks | `bus_plan_set` / `tasks[]` / `Board is the source of truth` | `agents/plan.md` |
+| Optional plan markdown | `Optional markdown summary` | `agents/plan.md` |
+| Forbid direct solving | `forbid direct solving` / `Prefer spawning agents` / `No direct solving` | `agents/manager.md` |
+| Fresh child sessions | `This desk always creates a new session` | `agents/manager.md` |
+| manager-shell in DRAIN | `manager-shell` | `agents/manager.md`, `agents/plan.md`, `README.md` |
+| User talk gate | `User talk gate` / `Blocked` | `agents/manager.md` |
+| Worker load task | `bus_task_get` / `First tool calls` | `agents/code.md`, `agents/explore.md` |
+| Worker finish task | `bus_task_update` / `End with` | `agents/code.md`, `agents/explore.md` |
+| Board access only | `bus_* only` / `Forbidden` | `agents/code.md`, `agents/explore.md` |
+| No board shell-hacks | `agent-bus/v2` | `agents/code.md`, `agents/explore.md` (forbid fs/shell on storage) |
 | Shared board tools | `bus_handoff` | `packages/agent-bus/` |
-| Board storage keys | `agent-bus/v2/` | plugin storage (per board) |
+| Board storage keys | `agent-bus/v2/` | plugin storage (per board; workers must not open via shell/fs) |
+| DRAIN context hook | `do not ask user to proceed` / `drain=CONTINUE` | `packages/agent-bus/lib/blackboard.ts` |
+| Compaction / long runs | `compaction` / board source of truth across compaction | `opencode.json`, `README.md` |
 | Per-agent models | `MODEL_MANAGER` / `"agents"` | `opencode.json` / `user-env.sample` (repo root) |
 | Plugin load paths | `"./packages/agent-bus"` | `opencode.json` → `plugins` |
 | TDD Remediation skill | `explore-first` / `name: TDD Remediation Protocol` | `packages/tdd-audit/skills/tdd-audit/SKILL.md` |
@@ -17,6 +39,7 @@ Use these when locating desk machinery. Prefer **grep for the anchor string**, t
 | Delta audit (auto) | `audit/delta/complete` | required after code edits; skill `tdd-audit-delta-audit` |
 | Audit plugin | `id: "tdd-audit"` | `packages/tdd-audit` only (do not also list global `./plugins/tdd-audit`) |
 | Scratch tmpfs | `tmp-scratch` | `/sandbox/tmp-scratch` (`driver-config.json`) |
+| Desk overview docs | `Manager loop` / `QUICK` | `opencode/README.md` |
 
 In the openshell sandbox the same trees appear under:
 

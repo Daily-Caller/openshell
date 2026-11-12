@@ -944,6 +944,7 @@ export function renderHandoff(board: Board, taskId: string): string {
     `---`,
     `MANAGER_NEXT: call tool subagent with agent="${task.agent}" and prompt=this entire handoff text.`,
     `Do not pass model or session ids. New child session only. bus_* alone does not run this task.`,
+    `Do not ask the user whether to continue.`,
   ]
     .filter(Boolean)
     .join("\n")
@@ -952,6 +953,7 @@ export function renderHandoff(board: Board, taskId: string): string {
 /**
  * Human-readable status for one board.
  * Optional boardId prefixes the output (used by bus_status / multi-board).
+ * Includes drain=CONTINUE|IDLE so Manager can see whether DRAIN is still active.
  */
 export function renderStatus(board: Board, boardId?: string): string {
   const lines: string[] = []
@@ -965,14 +967,117 @@ export function renderStatus(board: Board, boardId?: string): string {
       ? `Open: ${open.map((t) => `${t.id}(${t.agent}/${t.status})`).join(" ")}`
       : "Open: none",
   )
+  lines.push(`drain=${open.length > 0 ? "CONTINUE" : "IDLE"}`)
   if (open[0]) {
     lines.push(
       `Next: bus_handoff ${open[0].id} → subagent agent=${open[0].agent}`,
     )
+    lines.push(`Do not ask the user whether to continue.`)
   }
   const done = listTasks(board, { status: "done" }).length
   lines.push(`Done:${done} facts=${board.facts.length}`)
   return lines.join("\n")
+}
+
+export type ContextHookOpenTask = { id: string; agent: string }
+
+export type ContextHookParams = {
+  boardId: string
+  planVersion: number
+  factCount: number
+  open: ContextHookOpenTask[]
+  agentId?: string
+  hasAudit?: boolean
+  auditFactCount?: number
+  auditCandidates?: number
+  auditFixed?: number
+  needsDeltaAudit?: boolean
+  hasDeltaPaths?: boolean
+  /**
+   * Compact one-liner. Only valid when open===0 for non-workers.
+   * Callers must never set compact while open>0 (DRAIN must not collapse to stub).
+   */
+  compact?: boolean
+}
+
+/**
+ * Pure session context-hook body.
+ * - Manager + open>0: full DRAIN line every turn (never stub).
+ * - Manager + open=0: short stub when compact; otherwise brief idle guidance.
+ * - Plan worker: MUST bus_plan_set with tasks[] before exit.
+ * - code/explore workers: finish with bus_task_update until terminal.
+ * Returns null when the board is fully idle (no plan, open, or audit work).
+ */
+export function renderContextHookText(p: ContextHookParams): string | null {
+  const open = p.open
+  const oc = open.length
+  const hasAudit = !!p.hasAudit
+  const needsDeltaAudit = !!p.needsDeltaAudit
+  const agentId = p.agentId
+  const isPlan = agentId === "plan"
+  const isWorker = agentId === "code" || agentId === "explore" || isPlan
+  // Idle boards stay quiet — except plan/workers who still need finish nags
+  // (plan often runs before any bus_plan_set exists).
+  if (
+    p.planVersion === 0 &&
+    oc === 0 &&
+    !hasAudit &&
+    !needsDeltaAudit &&
+    !isWorker
+  ) {
+    return null
+  }
+
+  const auditSig = hasAudit
+    ? `a=${p.auditFactCount ?? 0}/${p.auditCandidates ?? 0}/${p.auditFixed ?? 0}${
+        needsDeltaAudit ? "/needΔ" : ""
+      }`
+    : needsDeltaAudit
+      ? "a=needΔ"
+      : ""
+
+  // Short stub only when open=0 (and caller asked compact). Never while draining.
+  if (!isWorker && oc === 0 && p.compact) {
+    return `bus v${p.planVersion} f=${p.factCount} t=0${auditSig ? ` ${auditSig}` : ""}`
+  }
+
+  const header = `bus board=${p.boardId} v${p.planVersion} facts=${p.factCount} open=${oc}${
+    hasAudit
+      ? ` audit_facts=${p.auditFactCount ?? 0} candidates=${p.auditCandidates ?? 0} fixed=${p.auditFixed ?? 0}`
+      : ""
+  }${needsDeltaAudit ? " delta_audit=REQUIRED" : ""}`
+
+  let guidance: string
+  if (isPlan) {
+    guidance =
+      "Plan: MUST call bus_plan_set with goal, done_criteria, blocked_criteria, and tasks[] before exit. Board is source of truth; markdown summary is optional only."
+  } else if (isWorker) {
+    guidance =
+      "Worker: load task via bus_task_get; use bus_* for board state; end every turn path with bus_task_update done|blocked + result_summary until terminal. No further subagents."
+  } else if (oc > 0) {
+    const next = open[0]!
+    guidance = `DRAIN: open=${oc} next=${next.id}/${next.agent} — bus_handoff → subagent; do not ask user to proceed; do not stop.`
+  } else {
+    guidance =
+      "Manager: Open: none. Verify done_criteria or re-plan. Do not ask the user whether to continue unless Blocked."
+  }
+
+  if (needsDeltaAudit && !isWorker) {
+    guidance +=
+      " AUTO DELTA AUDIT: code tasks finished without audit/delta/complete. List change paths (git diff/status), spawn explore with tdd-audit-delta-audit, write audit/delta/* + candidates, report before final done."
+  } else if (hasAudit && !isWorker) {
+    guidance +=
+      " Audit board active: explore-first discovery; AUDIT report then user confirm before any code patch; keys audit/stack|entrypoints|guidance|candidate/N|fixed/N|delta/*. Skill tdd-audit."
+  } else if (hasAudit && agentId === "explore") {
+    guidance += p.hasDeltaPaths
+      ? " Delta hunt: audit only audit/delta/paths; write audit/candidate/N and audit/delta/complete."
+      : " Audit hunt: write audit/stack, audit/entrypoints, audit/guidance, audit/candidate/N with path evidence only."
+  } else if (hasAudit && agentId === "code") {
+    guidance +=
+      " Audit fix: one Red or Green goal; read audit/candidate/N; no prod edits in Red."
+  }
+
+  return `${header}\n${guidance}`
 }
 
 /** Prune a board to keepRecent newest + important items (facts/artifacts/events). */

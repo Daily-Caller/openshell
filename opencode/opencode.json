@@ -40,13 +40,69 @@
 			"model": "{env:MODEL_MANAGER}",
 			"mode": "primary"
 		},
+		"build": {
+			"mode": "primary",
+			"description": "QUICK path: direct coding; no bus/desk required; no should-I-proceed"
+		},
 		"code": {
 			"model": "{env:MODEL_CODE}",
 			"mode": "subagent"
 		},
 		"plan": {
 			"model": "{env:MODEL_PLAN}",
-			"mode": "subagent"
+			"mode": "subagent",
+			"permissions": [
+				{
+					"action": "bus",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "bus_status",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "bus_list",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "bus_plan_get",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "bus_plan_set",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "bus_fact_put",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "bus_fact_get",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "bus_fact_list",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "bus_task_list",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "bus_task_get",
+					"resource": "*",
+					"effect": "allow"
+				}
+			]
 		},
 		"explore": {
 			"model": "{env:MODEL_EXPLORE}",
@@ -118,6 +174,9 @@
 					"effect": "allow"
 				}
 			]
+		},
+		"compaction": {
+			"system": "Desk board pointer is mandatory in every summary. Always preserve: current board id; plan version and goal; open task ids with agent and status; next handoff / task_id; Blocked reasons; durable audit/* and contract/* fact keys. Chat history is not the source of truth — the agent-bus board is. Prefer board identifiers over paraphrasing task bodies."
 		}
 	},
 
@@ -125,6 +184,13 @@
 	"small_model": "{env:MODEL_SMALL}",
 
 	"default_agent": "manager",
+
+	"compaction": {
+		"auto": true,
+		"keep": {
+			"tokens": 24000
+		}
+	},
 
 	"websearch": {
 		"provider": "random"

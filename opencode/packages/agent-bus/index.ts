@@ -21,6 +21,7 @@ import {
   renderBoardList,
   renderHandoff,
   renderStatus,
+  renderContextHookText,
   pruneBoard,
   renderTask,
   setPlanOnRegistry,
@@ -248,9 +249,10 @@ export default Plugin.define({
         name: "bus_plan_set",
         description: [
           "Create or supersede the shared plan and seed tasks.",
+          "Primary author is the plan agent (MUST bus_plan_set with tasks[] before exit).",
+          "Manager uses this only to re-plan, fallback after Plan fails to write the board, or supersede with failure evidence.",
           "If a plan already exists you MUST pass supersede_reason — silent rewrites are rejected.",
           "Optional project switches/creates that board (default board when omitted).",
-          "Use after plan agent returns, or when Manager must re-plan with failure evidence.",
           "This is the source of truth; do not replace it with todowrite as primary state.",
         ].join(" "),
         input: {
@@ -732,8 +734,23 @@ export default Plugin.define({
         )
         const needsDeltaAudit =
           doneCode.length > 0 && !hasDeltaComplete && open.length === 0
-        // Idle boards with no plan/tasks/audit stay quiet.
-        if (!board.plan && open.length === 0 && !hasAudit && !needsDeltaAudit) return
+        // Prefer agent id from the hook event when present (shape varies by OpenCode version).
+        const agentId = agentFromContextEvent(event)
+        const isWorker =
+          agentId === "code" ||
+          agentId === "explore" ||
+          agentId === "plan"
+        // Idle boards with no plan/tasks/audit stay quiet — except workers
+        // (plan must still see bus_plan_set nag before any plan exists).
+        if (
+          !board.plan &&
+          open.length === 0 &&
+          !hasAudit &&
+          !needsDeltaAudit &&
+          !isWorker
+        ) {
+          return
+        }
         const ver = board.plan ? board.plan.version : 0
         const fc = board.facts.length, oc = open.length
         const auditSig = hasAudit
@@ -741,57 +758,40 @@ export default Plugin.define({
           : needsDeltaAudit
             ? "a=needΔ"
             : ""
-        // Prefer agent id from the hook event when present (shape varies by OpenCode version).
-        const agentId = agentFromContextEvent(event)
-        const isWorker =
-          agentId === "code" ||
-          agentId === "explore" ||
-          agentId === "plan"
         const unchanged =
           ver === lastPlanVer &&
           fc === lastFactCount &&
           oc === lastOpenCount &&
           auditSig === lastAuditSig
-        if (unchanged) {
-          if (hookEmitted) return
-          event.system.push({
-            type: "text",
-            text: `bus v${ver} f=${fc} t=${oc}${auditSig ? ` ${auditSig}` : ""}`,
-          })
-        } else {
-          const header = `bus board=${registry.current} v${ver} facts=${fc} open=${oc}${
-            hasAudit ? ` audit_facts=${auditFacts.length} candidates=${auditCandidates} fixed=${auditFixed}` : ""
-          }${needsDeltaAudit ? " delta_audit=REQUIRED" : ""}`
-          const next = open[0]
-          const nextHint = next
-            ? ` next=${next.id}/${next.agent}`
-            : ""
-          // Workers finish on bus; Manager must call the subagent tool (not bus-only).
-          let guidance = isWorker
-            ? "Worker: load task via bus_task_get; use bus_* for board state; end with bus_task_update done|blocked + result_summary. No further subagents."
-            : `Manager: for each open task call bus_handoff then tool subagent(agent=<task.agent>, prompt=handoff). bus_* does not run plan/explore/code.${nextHint}`
-          if (needsDeltaAudit && !isWorker) {
-            guidance +=
-              " AUTO DELTA AUDIT: code tasks finished without audit/delta/complete. List change paths (git diff/status), spawn explore with tdd-audit-delta-audit, write audit/delta/* + candidates, report before final done."
-          } else if (hasAudit && !isWorker) {
-            guidance +=
-              " Audit board active: explore-first discovery; AUDIT report then user confirm before any code patch; keys audit/stack|entrypoints|guidance|candidate/N|fixed/N|delta/*. Skill tdd-audit."
-          } else if (hasAudit && agentId === "explore") {
-            guidance += hasDeltaPaths
-              ? " Delta hunt: audit only audit/delta/paths; write audit/candidate/N and audit/delta/complete."
-              : " Audit hunt: write audit/stack, audit/entrypoints, audit/guidance, audit/candidate/N with path evidence only."
-          } else if (hasAudit && agentId === "code") {
-            guidance +=
-              " Audit fix: one Red or Green goal; read audit/candidate/N; no prod edits in Red."
-          }
-          const text = hookEmitted
-            ? `bus v${ver} f=${fc} t=${oc}${nextHint}${auditSig ? ` ${auditSig}` : ""}`
-            : `${header}\n${guidance}`
-          event.system.push({ type: "text", text })
-          lastPlanVer = ver; lastFactCount = fc; lastOpenCount = oc
-          lastAuditSig = auditSig
-          hookEmitted = true
+
+        // While open>0 (or workers / delta-audit): always full guidance — never
+        // collapse to the one-shot hookEmitted stub. Short stub only when open=0.
+        const mustFull =
+          oc > 0 || isWorker || needsDeltaAudit || !hookEmitted || !unchanged
+        if (!mustFull) {
+          // open=0, already emitted, unchanged — stay quiet (optional short stub once)
+          return
         }
+        const compact = oc === 0 && !isWorker && !needsDeltaAudit && hookEmitted && unchanged
+        const text = renderContextHookText({
+          boardId: registry.current,
+          planVersion: ver,
+          factCount: fc,
+          open: open.map((t) => ({ id: t.id, agent: t.agent })),
+          agentId,
+          hasAudit,
+          auditFactCount: auditFacts.length,
+          auditCandidates,
+          auditFixed,
+          needsDeltaAudit,
+          hasDeltaPaths,
+          compact,
+        })
+        if (!text) return
+        event.system.push({ type: "text", text })
+        lastPlanVer = ver; lastFactCount = fc; lastOpenCount = oc
+        lastAuditSig = auditSig
+        hookEmitted = true
       } catch (e) {
         console.warn("[agent-bus] context hook failed:", e)
       }
