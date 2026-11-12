@@ -137,6 +137,19 @@ network_policies:
       # Managed Python installations from uv python install
       - { path: "/sandbox/.uv/python/**" }
 
+  # --- JSR (JavaScript Registry) ---
+  # Dedicated allow-list for Deno/npm clients fetching jsr.io packages.
+  jsr:
+    name: jsr
+    endpoints:
+      - { host: jsr.io, port: 443, protocol: rest, enforcement: enforce, access: full, allow_encoded_slash: true }
+      - { host: npm.jsr.io, port: 443, protocol: rest, enforcement: enforce, access: full, allow_encoded_slash: true }
+    binaries:
+      - { path: /usr/local/bin/deno }
+      - { path: /usr/bin/node }
+      - { path: /usr/bin/npm }
+      - { path: /usr/bin/curl }
+
   vscode:
     name: vscode
     endpoints:
@@ -232,6 +245,9 @@ network_policies:
     endpoints:
       - { host: "**.*.*", port: 443 }
       - { host: "**.*.*", port: 80 }
+      # Apex (2-label) hosts are not matched by **.*.* (3+ labels only); list jsr.io explicitly rather than broadening the wildcard.
+      - { host: jsr.io, port: 443 }
+      - { host: jsr.io, port: 80 }
     binaries:
       - { path: /usr/local/bin/opencode }
       - { path: /usr/local/bin/opencode2 }
@@ -243,3 +259,4 @@ network_policies:
       - { path: "/usr/lib/node_modules/@openai/**" }
       - { path: /usr/local/bin/spacexai }
       - { path: /usr/bin/copilot }
+      - { path: /usr/local/bin/deno }
