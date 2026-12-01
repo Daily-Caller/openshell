@@ -25,8 +25,8 @@ Manager coordinates. Do not self-grep a full audit in the manager session.
 | Plan / AUDIT list | **plan** or Manager | Severity-ranked candidates from board facts |
 | Confirm | Manager + user | No prod edits before confirm |
 | Red / Green per finding | **code** via `subagent` | One closed-ended goal each |
-| Verify tests | Manager shell | Record failure signatures on fail |
-| Hardening | **code** + Manager verify | After confirmed vulns are closed |
+| Verify tests | **test** via `subagent` | Manager spawns `test`; record failure signatures on fail |
+| Hardening | **code** + Manager spawns **test** | After confirmed vulns are closed; test/lint-test verify via `test`, not Manager shell |
 
 Board keys (current board):
 
@@ -104,8 +104,8 @@ Full procedure: [auto-audit.md](./prompts/auto-audit.md). Summary:
 3. **AUDIT report** — Manager (or plan) ranks CRITICAL / HIGH / MEDIUM / LOW from board facts. **Stop for confirm.**
 4. **Remediate** — for each confirmed item, CRITICAL-first:
    - **Red** → **Green** → **Refactor** (code spawn per phase or one code goal that includes all three if small).
-   - Manager runs exploit + suite; do not advance on red suite.
-5. **Harden** — after confirmed vulns are closed, hardening pass + Manager verify.
+   - Manager spawns **test** for exploit + suite; do not advance on red suite.
+5. **Harden** — after confirmed vulns are closed, hardening pass; Manager spawns **test** to verify.
 
 Scan-only: stop after the AUDIT report (no edits).
 

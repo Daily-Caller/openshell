@@ -109,6 +109,16 @@
 			"mode": "subagent",
 			"permissions": [
 				{
+					"action": "webfetch",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "websearch",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
 					"action": "bus",
 					"resource": "*",
 					"effect": "allow"
@@ -125,6 +135,82 @@
 				},
 				{
 					"action": "bus_use",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "bus_plan_get",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "bus_task_list",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "bus_task_get",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "bus_task_update",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "bus_fact_put",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "bus_fact_get",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "bus_fact_list",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "bus_artifact_add",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "bus_handoff",
+					"resource": "*",
+					"effect": "allow"
+				}
+			]
+		},
+		"test": {
+			"model": "{env:MODEL_EXPLORE}",
+			"mode": "subagent",
+			"permissions": [
+				{
+					"action": "webfetch",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "websearch",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "bus",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "bus_status",
+					"resource": "*",
+					"effect": "allow"
+				},
+				{
+					"action": "bus_list",
 					"resource": "*",
 					"effect": "allow"
 				},

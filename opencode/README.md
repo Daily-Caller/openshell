@@ -1,6 +1,6 @@
 # OpenCode multi-agent desk
 
-OpenCode v2 harness: `manager` runs `plan`, `explore`, and `code`.
+OpenCode v2 harness: `manager` runs `plan`, `explore`, `code`, and `test`.
 Child sessions take the model from their agent config via `honor-code-model`
 (`session.switchModel` on `session.created`).
 
@@ -33,7 +33,7 @@ cp user-env.sample user-env
 **Service must see env first.** Unresolved `{env:MODEL_MANAGER}` (etc.) drops
 those agents → no `subagent` spawns. Sandbox create applies `user-env` via
 `opencode service set env`. After changing models/keys, restart the service
-and check `opencode debug agents` (must list manager, plan, code, explore).
+and check `opencode debug agents` (must list manager, plan, code, explore, test).
 
 `opencode.json` keeps tab indentation (see `instructions/preserve-whitespace.md`).
 
@@ -46,7 +46,7 @@ Required env vars (in `user-env`):
 | `MODEL_MANAGER` | `manager` agent |
 | `MODEL_CODE` | `code` agent |
 | `MODEL_PLAN` | `plan` agent |
-| `MODEL_EXPLORE` | `explore` agent |
+| `MODEL_EXPLORE` | `explore` and `test` agents |
 | `KEY_*` | Provider API keys you use (`KEY_XAI`, `KEY_ANTHROPIC`, …) |
 
 Example `user-env` fragment:
@@ -128,7 +128,7 @@ next to `packages/`, so the same relative paths work on host and in Docker.
 
 #### Agent bus
 
-Manager, plan, explore, and code share plugin storage (`agent-bus/board`): a
+Manager, plan, explore, code, and test share plugin storage (`agent-bus/board`): a
 multi-board registry with one **current** board. Most `bus_*` ops hit current.
 Legacy single-board payloads load as `default`. **The board is the source of
 truth** — chat markdown is optional summary only.
@@ -144,7 +144,7 @@ truth** — chat markdown is optional summary only.
 - `bus_handoff` — short spawn payload from a `task_id`
 - `bus_clear` — wipe current board only (`confirm: true`)
 
-**Workers (code/explore):** first tool calls = `bus_task_get` (+ `bus_fact_list`
+**Workers (code/explore/test):** first tool calls = `bus_task_get` (+ `bus_fact_list`
 as needed); end with `bus_task_update` `done`|`blocked` + `result_summary`.
 Board access is **`bus_*` only** — no shell/fs hacks on `agent-bus/v2`, sqlite,
 or plugin storage.
@@ -173,22 +173,24 @@ Desk defaults in `opencode.json`:
 
 | Agent | Mode | Model env | Role |
 |-------|------|-----------|------|
-| `manager` | primary (**default**) | `MODEL_MANAGER` | Desk orchestrator; classifies QUICK→`build` vs DESK; shell tests |
+| `manager` | primary (**default**) | `MODEL_MANAGER` | Desk orchestrator; classifies QUICK→`build` vs DESK; spawns workers |
 | `build` | primary (built-in) | `MODEL_DEFAULT` | QUICK path: direct coding; no bus/desk; select when Manager routes you here |
 | `plan` | subagent | `MODEL_PLAN` | Ordered steps with Done/Blocked criteria; must `bus_plan_set` |
 | `code` | subagent | `MODEL_CODE` | One closed-ended goal |
-| `explore` | subagent | `MODEL_EXPLORE` | Read-only research (local + web; scratch under `/sandbox/tmp-scratch`) |
+| `explore` | subagent | `MODEL_EXPLORE` | Read-only research (local **+ internet** via webfetch/websearch; scratch under `/sandbox/tmp-scratch`) |
+| `test` | subagent | `MODEL_EXPLORE` | **Any** Manager-specified test run (unit/integration/e2e/lint-as-test/typecheck-as-verify/full or focused); webfetch/websearch for **test deps and e2e only** — not full explore research; no edits, no builds |
 
 ### Permissions
 
-- **manager**: no edit; shell ask; question allow (User talk gate / Blocked only by policy); spawn `explore` / `code` / `plan` only
+- **manager**: no edit; shell ask; question allow (User talk gate / Blocked only by policy); spawn `explore` / `code` / `plan` / `test` only
 - **plan**: no edit; shell ask; no subagents; **must** `bus_plan_set` (board write allowed; no `bus_clear` / `bus_use`)
-- **code** / **explore**: workers; `bus_task_get` first / `bus_task_update` end; board via `bus_*` only; no subagents; no user questions (`code` may edit; `explore` is read-only on the project tree)
+- **code** / **explore** / **test**: workers; `bus_task_get` first / `bus_task_update` end; board via `bus_*` only; no subagents; no user questions (`code` may edit; `explore` is read-only + internet; `test` is tests-only shell + webfetch/websearch for deps/e2e only)
+- **manager-shell** (task agent, not a spawnable subagent): builds, git status/diff, non-test verify Manager runs via shell in DRAIN
 
 ## Layout
 
 ```
-agents/                       # manager, plan, code, explore
+agents/                       # manager, plan, code, explore, test
 packages/agent-bus/           # blackboard plugin
 packages/honor-code-model/    # child-session model switch
 packages/tdd-audit/           # TDD Remediation Protocol skill plugin
@@ -231,17 +233,23 @@ State machine (DESK): `ROUTE → QUICK | DESK` then
    inputs). Manager verifies open tasks; if still **Open: none**, one re-prompt
    to Plan; **fallback** Manager `bus_plan_set` only after that.
 3. **DRAIN** until **Open: none**: hard loop — no pause for permission.
-   - Run open tasks via **explore** / **code** (≤3 parallel explore; ≤6 code per
-     cycle). Spawn with full `bus_handoff` / `task_id` on the current board.
+   - Run open tasks via **explore** / **code** / **test** (≤3 parallel explore;
+     ≤6 code per cycle). Spawn with full `bus_handoff` / `task_id` on the
+     current board.
    - Each spawn is a **new** child session (never reuse/continue a prior
      subagent session).
-   - **`manager-shell`** tasks stay **inside DRAIN**: Manager runs the commands
-     via shell, records outcome, continues.
+   - **`test`** tasks stay **inside DRAIN**: Manager **spawns** the `test`
+     subagent for **any** test run (unit/integration/e2e/lint-as-test/
+     typecheck-as-verify/suite/single-file). Do not shell those commands
+     yourself; do not use explore/code merely to run tests.
+   - **`manager-shell`** tasks stay **inside DRAIN**: Manager runs builds/git
+     inspect (non-test only) via shell, records outcome, continues.
    - **Never** ask “should I proceed?”, “continue to next task?”, or any
      **proceed check-in**. Bus tools only store state — handoff without
      `subagent` (or shell for manager-shell) means nothing ran.
-4. **VERIFY**: Manager runs done-criteria / tests via shell; records failure
-   signatures on fail.
+4. **VERIFY**: any done-criteria test run → spawn **`test`** (never shell tests
+   yourself); builds/git → manager-shell via shell; record failure signatures on
+   fail.
 5. Pass → auto delta-audit when code edited → final **REPORT** and stop.
    Fail → one re-plan + `bus_plan_set` with `supersede_reason`, then resume DRAIN
    (max 3 plan→DRAIN→VERIFY cycles).
@@ -262,7 +270,7 @@ plugin `packages/tdd-audit`, and `skills.paths`.
 2. Manager loads skill **`tdd-audit`**, board `audit/<repo>`.
 3. **explore** × up to 3: stack → web guidance → targeted candidates (`audit/*` facts).
 4. Manager prints AUDIT report; **waits for confirm** (`fix all` / `fix critical` / `fix N` / `scan only`).
-5. Per confirmed finding: **code** Red → Manager test (fail) → **code** Green → Manager test + suite.
+5. Per confirmed finding: **code** Red → **test** (fail) → **code** Green → **test** pass + suite.
 6. Optional hardening; final summary.
 
 ### Delta audit (automatic on new code)

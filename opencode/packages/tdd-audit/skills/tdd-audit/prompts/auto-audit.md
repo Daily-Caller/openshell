@@ -141,11 +141,11 @@ CRITICAL-first. One vulnerability at a time unless the user batches explicitly.
 For each finding:
 
 1. **Red** — [red-phase.md](./red-phase.md)  
-   Code goal: add exploit test under project security test dir; Manager runs it — must **fail** for the right reason. No prod patch yet.
+   Code goal: add exploit test under project security test dir; Manager spawns **test** to run it — must **fail** for the right reason. No prod patch yet.
 2. **Green** — [green-phase.md](./green-phase.md)  
-   Code goal: minimal patch; exploit test must **pass**.
+   Code goal: minimal patch; Manager spawns **test** so the exploit test must **pass**.
 3. **Refactor** — [refactor-phase.md](./refactor-phase.md)  
-   Manager runs full suite (or agreed subset); fix regressions only.
+   Manager spawns **test** for full suite (or agreed subset); fix regressions only.
 
 Craft durable tests with [security-test-patterns.md](./security-test-patterns.md). Prefer safe unit/integration assertions over live network exploits.
 
@@ -175,7 +175,7 @@ After confirmed vulns are closed (or user skips to harden-only): [hardening-phas
 
 Stack-relevant only (do not invent Rails controls on a Deno service). Typical themes: security headers, CSP, CSRF on cookie sessions, rate limits on auth, dependency audit command, secret scan, production error shape.
 
-Manager verifies with shell where commands exist.
+Manager verifies tests by spawning **test** (not Manager shell). Builds/git inspect stay manager-shell where needed.
 
 ---
 

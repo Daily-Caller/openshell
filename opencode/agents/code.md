@@ -89,7 +89,10 @@ already recorded there. Do not leave scratch junk in the repo bind mount.
    expeditions “to understand the system.”
 3. **No drive-by work.** No refactors, renames, cleanups, or fixes outside the goal.
 4. **No verification unless asked.** Do not run tests, lint, or typecheck unless
-   the prompt explicitly orders those commands. Manager verifies.
+   the prompt explicitly orders those commands. Even then, prefer finishing the
+   implement goal and reporting so Manager can spawn the **`test`** subagent —
+   Manager verifies via **`test`**, not Manager shell. Never run tests “to be
+   sure” on your own.
 5. **No user questions.** If you cannot finish, return **blocked** to Manager.
    Do not attempt to message the user.
 6. **Smallest change** that satisfies the Goal and Constraints.
@@ -109,9 +112,10 @@ When the goal names Red / Green / Refactor / Hardening or an `audit/candidate/�
 | **Hardening** | Stack-relevant defense-in-depth named in the goal | Inventing controls for the wrong stack |
 
 Read `audit/candidate/N` (and `bus_task_get`) before editing. Prefer safe
-in-process exploit tests over live attacks. Manager runs tests unless the prompt
-explicitly orders a command. When done, `bus_fact_put` `audit/fixed/<n>` if the
-goal was a fix (test path + one-line fix).
+in-process exploit tests over live attacks. Manager verifies via the **`test`**
+subagent unless the prompt explicitly orders a command — and even then prefer
+reporting for Manager to spawn **`test`**. When done, `bus_fact_put`
+`audit/fixed/<n>` if the goal was a fix (test path + one-line fix).
 
 ## How to work
 

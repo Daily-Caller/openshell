@@ -20,7 +20,7 @@ description: Write a failing exploit test that proves the vulnerability exists. 
 1. Read the candidate fact (`path`, `class`, `evidence`).
 2. Read surrounding production code enough to call the sink.
 3. Write the minimal failing test (see [security-test-patterns.md](./security-test-patterns.md)).
-4. Manager (or this agent if shell allowed) runs **only** that test — expect failure.
+4. Manager spawns **test** to run **only** that exploit test — expect failure. Do not have code re-run tests.
 5. If the test passes already, the finding may be wrong or already fixed → **blocked** with evidence.
 
 ```
