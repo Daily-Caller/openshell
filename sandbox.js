@@ -231,12 +231,15 @@ export async function createSandbox(absolutePath, name) {
 
 	for (const line of userEnvLines) {
 		const trimmed = line.trim();
-		if (!trimmed || trimmed.startsWith("#")) continue;
-		const eq = trimmed.indexOf("=");
-		if (eq === -1) continue;
-		const key = trimmed.slice(0, eq).trim();
-		const value = trimmed.slice(eq + 1).trim();
+		if (!trimmed || trimmed.startsWith("#") || !trimmed.includes("=") ) continue;
+
+		const results = trimmed.match(/([^=]+)=(.+)/);
+		if(!results) continue;
+
+		const key = results[1];
+		const value = results[2];
 		if (!key) continue;
+
 		args.push("--env", `${key}=${value}`);
 	}
 
