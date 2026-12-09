@@ -18,7 +18,7 @@ description: Defense-in-depth controls after confirmed vulnerabilities are close
    - Dependency audit command in CI or docs
    - Secret scan / ensure no new secrets in tree
    - Safe production error responses (no stack leaks)
-4. Prefer tests or smoke commands that prove the control exists.
+4. Prefer tests or smoke commands that prove the control exists. Manager spawns **test** for test/lint-test verify; builds/git stay manager-shell.
 5. Skip irrelevant items (e.g. Flutter TLS notes on a pure CLI).
 
 ```

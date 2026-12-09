@@ -9,7 +9,7 @@
 
 
 export type TaskStatus = "pending" | "running" | "done" | "blocked" | "cancelled"
-export type TaskAgent = "explore" | "code" | "plan" | "manager-shell"
+export type TaskAgent = "explore" | "code" | "plan" | "manager-shell" | "test"
 
 export const TASK_STATUSES: readonly TaskStatus[] = [
   "pending",
@@ -24,6 +24,7 @@ export const TASK_AGENTS: readonly TaskAgent[] = [
   "code",
   "plan",
   "manager-shell",
+  "test",
 ] as const
 
 export type Plan = {

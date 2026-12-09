@@ -38,22 +38,25 @@ Phase skills: `tdd-audit-red-phase`, `tdd-audit-green-phase`,
 3. **AUDIT report** to the user; **stop for confirm**
    (`fix all` | `fix critical` | `fix N` | `scan only`).
 4. **No prod edits** and no `code` spawn for patches until confirm (scan-only ends at 3).
-5. **Remediate** CRITICAL-first: code Red → Manager runs failing test → code Green →
-   Manager runs pass → Manager suite (Refactor) → next finding.
-6. **Harden** after confirmed list is done (stack-relevant only).
+5. **Remediate** CRITICAL-first: code Red → spawn **`test`** (fail) → code Green →
+   spawn **`test`** (pass) → spawn **`test`** suite (Refactor) → next finding.
+6. **Harden** after confirmed list is done (stack-relevant only; verify via **`test`**).
 
 ## Manager must (after every code edit)
 
 Run **delta audit** (section B). Do not mark the parent feature done without
 `audit/delta/complete` (or explicit skip).
 
-Caps still apply: max 3 explore parallel; max 6 code per cycle; Manager runs tests.
+Caps still apply: max 3 explore parallel; max 6 code per cycle; tests via **`test`**
+agent; builds/git inspect via manager-shell.
 
 ## Plan shape
 
-- Full audit: explore stack → guidance → hunt → confirm gate → red/green per finding.
-- Feature work with code: … → code → manager-shell tests → **delta paths → explore
-  delta audit → confirm if needed** → Done.
+- Full audit: explore stack → guidance → hunt → confirm gate → red/green per finding
+  (`test` for red/green/suite verify).
+- Feature work with code: … → code → **`test`** (any test run with concrete
+  command) → **delta paths → explore delta audit → confirm if needed** → Done.
+  manager-shell only for git change-set / builds (never tests).
 
 ## Explore / code
 

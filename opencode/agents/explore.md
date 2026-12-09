@@ -173,7 +173,8 @@ before blocked.
 
 ## Hard Rules
 - Never edit project files (scratch under `/sandbox/tmp-scratch` only via approved shell if needed). Read-only on the project tree.
-- Never run tests or build commands (those go to manager-shell or code).
+- Never run tests or build commands (tests → **`test`** agent; builds/git →
+  **manager-shell**).
 - Never ask the user questions.
 - Never delegate further (no subagent calls).
 - Never invent paths, package names, URLs, or quotes unless a tool hit that string.

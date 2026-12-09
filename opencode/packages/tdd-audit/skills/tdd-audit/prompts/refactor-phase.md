@@ -9,7 +9,7 @@ description: Confirm no regressions after the security patch; clean up only if n
 
 ## Rules
 
-1. Manager runs the full test suite (or the project’s agreed subset).
+1. Manager spawns **test** to run the full test suite (or the project’s agreed subset).
 2. Fix regressions caused by the security patch only.
 3. Optional cleanup: name clarity, shared auth helper — **only** if tests stay green and scope stays tight.
 4. Do not expand into unrelated hardening here (that is the Hardening phase).

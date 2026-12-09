@@ -144,6 +144,8 @@ network_policies:
     endpoints:
       - { host: jsr.io, port: 443, protocol: rest, enforcement: enforce, access: full, allow_encoded_slash: true }
       - { host: npm.jsr.io, port: 443, protocol: rest, enforcement: enforce, access: full, allow_encoded_slash: true }
+      - { host: registry.npmjs.org, port: 443, protocol: rest, enforcement: enforce, access: full, allow_encoded_slash: true }
+      - { host: registry.npmjs.org, port: 80 }
     binaries:
       - { path: /usr/local/bin/deno }
       - { path: /usr/bin/node }
@@ -240,6 +242,12 @@ network_policies:
   # Host machine / LAN: NO — deny rules block private ranges (10/8, 172.16/12,
   # 192.168/16), loopback (localhost, 127.0.0.0/8, ::1), link-local (fe80::/10,
   # 169.254.0.0/16), and unique-local IPv6 (fc00::/7).
+  #
+  # Language runtimes (Deno, Node/npm/npx, Python/uv/pip, venv, uv-managed
+  # interpreters) get the same always-on public-internet endpoints below.
+  # This is independent of the dedicated pypi/jsr registry policies: those
+  # remain for protocol-enforced registry access; runtimes do not depend on
+  # them for ordinary HTTPS/HTTP to the public internet.
   agent_public_internet:
     name: agent-public-internet
     endpoints:
@@ -248,15 +256,36 @@ network_policies:
       # Apex (2-label) hosts are not matched by **.*.* (3+ labels only); list jsr.io explicitly rather than broadening the wildcard.
       - { host: jsr.io, port: 443 }
       - { host: jsr.io, port: 80 }
+      - { host: registry.npmjs.org, port: 443, protocol: rest, enforcement: enforce, access: full, allow_encoded_slash: true }
+      - { host: registry.npmjs.org, port: 80, protocol: rest, enforcement: enforce, access: full, allow_encoded_slash: true }
+      - { host: dailycaller.com, port: 443 }
+      - { host: dailycaller.com, port: 80 }
+      - { host: feed-*.dailycaller.com, port: 443 }
+      - { host: feed-*.dailycaller.com, port: 80 }
     binaries:
+      # Agent CLIs
       - { path: /usr/local/bin/opencode }
       - { path: /usr/local/bin/opencode2 }
       - { path: /usr/lib/node_modules/@opencode/cli/bin/opencode.exe }
       - { path: /usr/local/bin/claude }
       - { path: /usr/bin/codex }
-      - { path: /usr/bin/node }
-      - { path: /usr/bin/npm }
-      - { path: "/usr/lib/node_modules/@openai/**" }
       - { path: /usr/local/bin/spacexai }
       - { path: /usr/bin/copilot }
+      - { path: "/usr/lib/node_modules/@openai/**" }
+      # Language runtimes — always-on public internet (80/443), not tied to pypi/jsr
       - { path: /usr/local/bin/deno }
+      - { path: /usr/bin/node }
+      - { path: /usr/bin/npm }
+      - { path: /usr/bin/npx }
+      - { path: /usr/local/bin/uv }
+      - { path: /usr/local/bin/python }
+      - { path: /usr/local/bin/python3 }
+      - { path: /usr/bin/python3 }
+      - { path: /sandbox/.venv/bin/python }
+      - { path: /sandbox/.venv/bin/python3 }
+      - { path: /sandbox/.venv/bin/pip }
+      - { path: /sandbox/.venv/bin/pip3 }
+      - { path: /app/.venv/bin/python }
+      - { path: /app/.venv/bin/python3 }
+      - { path: /app/.venv/bin/pip }
+      - { path: "/sandbox/.uv/python/**" }

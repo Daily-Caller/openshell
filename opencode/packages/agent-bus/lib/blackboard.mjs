@@ -1,7 +1,7 @@
 /** Shared agent blackboard — ESM mirror of blackboard.ts for node verify. */
 
 export const TASK_STATUSES = ["pending", "running", "done", "blocked", "cancelled"]
-export const TASK_AGENTS = ["explore", "code", "plan", "manager-shell"]
+export const TASK_AGENTS = ["explore", "code", "plan", "manager-shell", "test"]
 
 /** Default board id for single-board / legacy storage. */
 export const DEFAULT_BOARD_ID = "default"
