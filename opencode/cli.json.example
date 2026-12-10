@@ -12,5 +12,9 @@
     "thinking": "show",
     "permissions": "autoaccept"
   },
+  "plugins": [
+    "opencode-shell-magazine",
+    "opencode-agents-monitor@beta"
+  ],
   "animations": true
 }

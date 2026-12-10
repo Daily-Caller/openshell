@@ -6,6 +6,7 @@
 # UI / local OpenCode state the user sets
 themes
 cli.json
+!cli.json.example
 service.json
 service.json.tmp
 
