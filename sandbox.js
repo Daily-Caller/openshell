@@ -1,6 +1,7 @@
-#!/usr/bin/env -S deno run --allow-read --allow-run --allow-env
+#!/usr/bin/env -S deno run --allow-read --allow-write --allow-run --allow-env
 
 import { dirname, fromFileUrl, join } from "jsr:@std/path";
+import { parse as parseYaml, stringify as stringifyYaml } from "jsr:@std/yaml";
 
 async function hasOpenshell() {
 	try {
@@ -71,17 +72,54 @@ export async function createSandbox(absolutePath, name) {
 		read_only: false,
 	});
 
-	// Only mount .git if it exists (avoids bind errors on fresh clones or non-git dirs)
-	try {
-		await Deno.stat(`${absolutePath}/.git`);
-		config.docker.mounts.push({
-			type: "bind",
-			source: `${absolutePath}/.git`,
-			target: `/sandbox/${name}/.git`,
-			read_only: true,
-		});
-	} catch {
-		// .git absent — skip the mount
+	// Nested RO .git bind — primary write control for git metadata inside the
+	// sandbox. MUST be pushed strictly AFTER the parent project RW mount above:
+	// Docker applies binds in order; the nested read_only overlay is what makes
+	// .git non-writable. Do not reorder under the parent or .git is exposed RW
+	// via the project mount alone. Supports a .git directory or a .git file
+	// (worktree/gitdir pointer) — bind whichever path exists after realPath.
+	// Absent .git: skip (no bind error on non-git trees). If .git exists but the
+	// RO mount object cannot be built, fail create loudly rather than silently
+	// leaving metadata writable through the parent RW bind.
+	//
+	// Defense-in-depth: when the RO bind is added, also inject the concrete
+	// landlock path /sandbox/<name>/.git into a cloned policy.yaml (see below).
+	// Do not restore /sandbox/**/.git/** globs — unsupported by NVIDIA schema
+	// (removed in dd176d6).
+	let gitLandlockPath = null;
+	{
+		const gitCandidate = join(absolutePath, ".git");
+		let gitInfo;
+		try {
+			gitInfo = await Deno.stat(gitCandidate);
+		} catch (e) {
+			if (!(e instanceof Deno.errors.NotFound)) throw e;
+			// .git absent — skip the mount
+		}
+		if (gitInfo) {
+			if (!gitInfo.isDirectory && !gitInfo.isFile) {
+				throw new Error(
+					`Host .git exists but is neither a directory nor a file; refusing RO bind and refusing silent RW exposure via parent mount: ${gitCandidate}`,
+				);
+			}
+			let gitSource;
+			try {
+				gitSource = await Deno.realPath(gitCandidate);
+			} catch (e) {
+				throw new Error(
+					`Host .git exists but could not resolve real path for nested RO bind (create would leave .git RW via parent): ${gitCandidate}: ${
+						e instanceof Error ? e.message : String(e)
+					}`,
+				);
+			}
+			gitLandlockPath = `/sandbox/${name}/.git`;
+			config.docker.mounts.push({
+				type: "bind",
+				source: gitSource,
+				target: gitLandlockPath,
+				read_only: true,
+			});
+		}
 	}
 
 	// OpenCode config: do NOT bind-mount the whole host opencode/ directory over
@@ -93,9 +131,11 @@ export async function createSandbox(absolutePath, name) {
 	//
 	// Instead, bind each listed static item read-only only if the host path
 	// exists (agents/, plugins/, themes/, skills/, prompts/, opencode.json,
-	// .gitignore, .git). Missing ones (e.g. skills, prompts, optional .git)
-	// are skipped. Host-only mutable state (service.json, cli.json) is never
-	// mounted so the image's writable layer stays usable.
+	// .gitignore, …). Missing ones (e.g. skills, prompts) are skipped.
+	// Never bind opencode/.git — this tree is part of the openshell repo, not a
+	// nested gitdir/submodule; a nested gitdir must not be mounted here.
+	// Host-only mutable state (service.json) is never mounted so the image's
+	// writable layer stays usable.
 	//
 	// Tracked opencode.json (and agents/, packages/, …) bind-mounted read-only.
 	const opencodeHost = join(dirname(fromFileUrl(import.meta.url)), "opencode");
@@ -111,11 +151,11 @@ export async function createSandbox(absolutePath, name) {
 		"opencode.json",
 		"cli.json",
 		".gitignore",
-		".git", // never bind a nested gitdir into the sandbox
+		// intentionally omit .git — never bind a nested gitdir into opencode config
 	];
 	for (const item of opencodeStatic) {
 		const source = join(opencodeHost, item);
-		// Skip optional paths that are absent on the host (skills, prompts, .git).
+		// Skip optional paths that are absent on the host (skills, prompts, …).
 		try {
 			await Deno.stat(source);
 		} catch (e) {
@@ -205,6 +245,49 @@ export async function createSandbox(absolutePath, name) {
 
 	const jsonString = JSON.stringify(config);
 
+	// Policy for openshell: static policy.yaml by default. When a nested RO .git
+	// mount is present, clone the base policy and append the concrete landlock
+	// path /sandbox/<name>/.git to filesystem_policy.read_only (no globs —
+	// schema absolute paths only; dd176d6). read_write stays /sandbox.
+	const scriptDir = dirname(fromFileUrl(import.meta.url));
+	const basePolicyPath = join(scriptDir, "policy.yaml");
+	let policyFileForCreate = basePolicyPath;
+	if (gitLandlockPath) {
+		let policy;
+		try {
+			const policyText = await Deno.readTextFile(basePolicyPath);
+			policy = structuredClone(parseYaml(policyText));
+		} catch (e) {
+			throw new Error(
+				`Failed to load policy.yaml for landlock .git injection: ${
+					e instanceof Error ? e.message : String(e)
+				}`,
+			);
+		}
+		if (!policy || typeof policy !== "object") {
+			throw new Error("policy.yaml did not parse to an object");
+		}
+		if (!policy.filesystem_policy || typeof policy.filesystem_policy !== "object") {
+			policy.filesystem_policy = {};
+		}
+		const fp = policy.filesystem_policy;
+		if (!Array.isArray(fp.read_only)) fp.read_only = [];
+		if (!fp.read_only.includes(gitLandlockPath)) {
+			fp.read_only.push(gitLandlockPath);
+		}
+		// Preserve project RW root; never strip /sandbox from read_write.
+		if (!Array.isArray(fp.read_write)) fp.read_write = [];
+		if (!fp.read_write.includes("/sandbox")) {
+			fp.read_write.unshift("/sandbox");
+		}
+		const generatedPolicyPath = await Deno.makeTempFile({
+			prefix: `openshell-policy-${name}-`,
+			suffix: ".yaml",
+		});
+		await Deno.writeTextFile(generatedPolicyPath, stringifyYaml(policy));
+		policyFileForCreate = generatedPolicyPath;
+	}
+
 	const image = `openshell-sandbox-${name}`;
 	const build = await new Deno.Command("docker", {
 		args: ["build", "-t", image, "."],
@@ -224,7 +307,7 @@ export async function createSandbox(absolutePath, name) {
 		"--expose",
 		"9998",
 		"--policy",
-		"policy.yaml",
+		policyFileForCreate,
 		"--driver-config-json",
 		jsonString,
 	];
