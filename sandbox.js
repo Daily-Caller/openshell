@@ -179,7 +179,6 @@ export async function createSandbox(absolutePath, name) {
 	// double-loads plugins ("failed, local" duplicates).
 	const discoveryItems = ["agents", "instructions"];
 	const discoveryTargets = [
-		`/sandbox/${name}/.opencode`,
 		"/sandbox/.opencode",
 	];
 	for (const targetRoot of discoveryTargets) {
