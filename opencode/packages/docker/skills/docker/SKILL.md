@@ -9,7 +9,7 @@ Skill id: **`docker`**. Use when the task needs containers or the docker CLI
 inside an openshell sandbox.
 
 **DooD model:** image has **CLI only** (`docker-ce-cli`, no dockerd).
-`sandbox.js` binds host `/var/run/docker.sock` RW when it exists at create
+`cli/sandbox.js` binds host `/var/run/docker.sock` RW when it exists at create
 time. Needs gateway `enable_bind_mounts = true` and sock perms for the
 non-root `sandbox` user. Missing sock → create warns and continues without
 the mount.
@@ -40,6 +40,7 @@ containers. Manager may smoke-test; code/explore only when the goal needs it.
 | What | Path |
 |------|------|
 | This skill | `packages/docker/skills/docker/SKILL.md` |
-| Sock bind | `sandbox.js` (repo root) |
-| Policy | `policy.yaml` (`docker.sock`, `docker_registries`) |
+| Sock bind | `cli/sandbox.js` (`buildSandboxConfig`) |
+| Project bind + RO `.git` | `cli/sandbox.js` (`projectBindMount`, `resolveNestedGitBind`) |
+| Policy | `policy.yaml` (`docker.sock`, `docker_registries`; create may inject RO `.git`) |
 | CLI pin | `Dockerfile` (`docker-ce-cli=`) |

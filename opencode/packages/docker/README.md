@@ -27,8 +27,8 @@ In `opencode.json`:
 registers via `ctx.skill.transform` → `editor.add` (or `editor.source`).
 
 `opencode/skills/docker` is a symlink to this package skill so
-`sandbox.js` can bind-mount `opencode/skills` → `~/.config/opencode/skills`
-for auto-discovery on new sandboxes.
+`cli/sandbox.js` can materialize `opencode/skills` under
+`~/.config/opencode/skills` for auto-discovery on new sandboxes.
 
 **Do not** install `@opencode/plugin` into this package’s `node_modules`.
 

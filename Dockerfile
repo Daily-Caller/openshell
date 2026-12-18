@@ -3,12 +3,15 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# OpenShell Community base sandbox image
+# agent-desk sandbox image (runs under the openshell runtime)
 #
 # Provides the foundational system tools, users, and developer environment
-# that all other community sandbox images build on top of.
+# for OpenCode multi-agent desks.
 #
-# Build:  docker build -t openshell-base .
+# Build:  docker build -t agent-desk-sandbox -f Dockerfile .
+#         make image
+# Runtime: createSandbox uses $AGENT_DESK_IMAGE or agent-desk-sandbox
+#          (pull if missing, else this Dockerfile; --rebuild / AGENT_DESK_FORCE_REBUILD=1).
 
 # System base
 FROM nvcr.io/nvidia/base/ubuntu:24.04 AS system
@@ -203,7 +206,8 @@ ENV PATH="/sandbox/.venv/bin:/usr/local/bin:/usr/bin:/bin" \
 COPY policy.yaml /etc/openshell/policy.yaml
 
 # Ensure the sandbox boundary channel directory exists so the openshell
-# runtime can write bootstrap.json and sockets during container creation.
+# runtime (external dependency) can write bootstrap.json and sockets during
+# container creation. Paths under /.openshell are required by that runtime.
 # The runtime (outside) populates this; the image only needs the path.
 RUN mkdir -p /.openshell/channel/sandbox && \
     chown -R supervisor:supervisor /.openshell && \
@@ -218,13 +222,13 @@ COPY skills/ /sandbox/.agents/skills/
 RUN git config --global --add safe.directory "*"
 
 # Placeholder only under /sandbox/.opencode/. Live agents/instructions are
-# bind-mounted at create time (see sandbox.js) onto:
+# materialized at create time (see materializeOpenCodeConfig in sandbox.js) into:
 #   /sandbox/.config/opencode/{agents,instructions}
-#   /sandbox/<project>/.opencode/{agents,instructions}
 #   /sandbox/.opencode/{agents,instructions}
-# Baking agent markdown into the image freezes a third tree that drifts from
-# the mounts and confuses OpenCode multi-directory discovery (smoke found
-# stale manager.md under /sandbox/.opencode/agents).
+# Never under /sandbox/<project>/.opencode (live project bind — would pollute
+# the host repo). Baking agent markdown into the image freezes a tree that
+# drifts from materialize and confuses OpenCode multi-directory discovery
+# (smoke found stale manager.md under /sandbox/.opencode/agents).
 RUN mkdir -p /sandbox/.opencode/agents /sandbox/.opencode/instructions && \
     chown -R sandbox:sandbox /sandbox/.opencode
 
@@ -241,7 +245,7 @@ RUN mkdir -p /sandbox/.config/opencode /sandbox/.claude/skills && \
     # get a sane PATH and prompt.  Without these, bash sources nothing
     # under /sandbox and tools like VS Code Remote-SSH may mis-detect
     # the platform.
-    printf 'export PATH="/sandbox/.venv/bin:/usr/local/bin:/usr/bin:/bin"\nexport VIRTUAL_ENV="/sandbox/.venv"\nexport UV_PYTHON_INSTALL_DIR="/sandbox/.uv/python"\nexport PS1="\\u@\\h:\\w\\$ "\n' \
+    printf 'export PATH="/sandbox/.venv/bin:/usr/local/bin:/usr/bin:/bin"\nexport VIRTUAL_ENV="/sandbox/.venv"\nexport UV_PYTHON_INSTALL_DIR="/sandbox/.uv/python"\nexport PS1="\\u@\\h:\\w\\$ "\n[ -f ~/.config/opencode/user-env ] && . ~/.config/opencode/user-env\n' \
         > /sandbox/.bashrc && \
     printf '[ -f ~/.bashrc ] && . ~/.bashrc\n' > /sandbox/.profile && \
     chown sandbox:sandbox /sandbox/.bashrc /sandbox/.profile && \

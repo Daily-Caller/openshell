@@ -20,7 +20,7 @@ License: [MIT](LICENSE) © 2026 The Daily Caller
 **Config file:** tracked `opencode.json` (models/keys via `{env:…}`, plugins).
 
 When used under **openshell**, env comes from repo-root `user-env` (see
-`user-env.sample`). `sandbox.js` injects it on create, mounts it at
+`user-env.sample`). `cli/sandbox.js` injects it on create, materializes it at
 `/sandbox/.config/opencode/user-env`, and warm-starts the OpenCode service
 **after** sourcing that file. There is no separate `.env` in this package.
 
@@ -77,7 +77,10 @@ Built-in **`build`** remains available in the agent picker for direct coding. It
 does not use the desk bus. Prefer starting a `build` session (or switching
 primary to `build`) for QUICK work; leave `default_agent: manager` for desk runs.
 
-Project agents load from `.opencode/` (gitignored):
+**Optional local-dev only** (not desk behavior): when running OpenCode on a host
+checkout outside the sandbox, project agents can load from a gitignored
+`.opencode/` symlink. Desk materialize uses `/sandbox/.config/opencode` and
+`/sandbox/.opencode` only and does not create project-root `.opencode`.
 
 ```bash
 mkdir -p .opencode

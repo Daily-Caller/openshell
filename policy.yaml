@@ -48,6 +48,10 @@ network_policies:
       - { path: /usr/local/bin/claude }
       - { path: /usr/bin/node }
 
+  # --- Git Smart HTTP (read-only: clone/fetch/pull; push denied) ---
+  # Allows git-upload-pack so clone/fetch keep working. git-receive-pack is
+  # intentionally NOT allowed (commented allow remains off) — do not enable it.
+  # Desk agents also refuse remote writes (NO_REMOTE_WRITE / No-Remote-Write Guard).
   github_ssh_over_https:
     name: github-ssh-over-https
     endpoints:
@@ -65,7 +69,8 @@ network_policies:
           - allow:
               method: POST
               path: "/**/git-upload-pack"
-          # Data transfer for writes
+          # DENY write push: git-receive-pack must stay disabled.
+          # Do not uncomment — enabling would allow remote git push.
           # - allow:
           #    method: POST
           #    path: "/**/git-receive-pack"
@@ -83,6 +88,9 @@ network_policies:
       - { path: /usr/local/bin/opencode2 }
 
   # --- GitHub REST API (read-only) ---
+  # api.github.com is access: read-only for gh/claude — list/view/issue read OK;
+  # PR create, repo/release writes, and other mutating GitHub REST are denied by
+  # policy. Desk NO_REMOTE_WRITE complements this (agents refuse gh write cmds).
   github_rest_api:
     name: github-rest-api
     endpoints:
@@ -188,6 +196,12 @@ network_policies:
       - { host: opencode.ai, port: 443 }
       - { host: integrate.api.nvidia.com, port: 443 }
       - { host: api.x.ai, port: 443 }
+      # Google Gemini (KEY_GOOGLE / google/* models) — explicit; do not rely on
+      # agent_public_internet wildcards alone (binary path matching can miss).
+      - { host: generativelanguage.googleapis.com, port: 443, protocol: rest, enforcement: enforce, access: full }
+      - { host: aiplatform.googleapis.com, port: 443, protocol: rest, enforcement: enforce, access: full }
+      - { host: oauth2.googleapis.com, port: 443 }
+      - { host: www.googleapis.com, port: 443 }
     binaries:
       - { path: /usr/lib/node_modules/@opencode/cli/bin/opencode.exe }
       - { path: /usr/bin/node }

@@ -2,14 +2,16 @@
 
 Use these when locating desk machinery. Prefer **grep for the anchor string**, then read the hit — do not invent paths.
 
-Tracked sources live under `opencode/` (this tree). The same agent markdown is
-bind-mounted to mirrors (same inode): `.opencode/agents/`,
-`/sandbox/.opencode/agents/`, `/sandbox/.config/opencode/agents/`. Prefer grepping
-`opencode/agents/` or any mirror — content matches.
+Tracked sources live under `opencode/` (this tree). Desk materialize copies
+agents/instructions into sandbox discovery dirs only:
+`/sandbox/.config/opencode/` and `/sandbox/.opencode/` — never
+`/sandbox/<project>/.opencode` (that would write the live project bind / host
+repo). Prefer grepping `opencode/agents/` or either sandbox mirror — content
+matches after materialize.
 
 | What | Anchor string (grep) | Typical path |
 |------|----------------------|--------------|
-| Agent defs | `mode: primary` / `mode: subagent` | `opencode/agents/{manager,code,plan,explore,test}.md` (mirrors under `.opencode/agents/`, config mounts) |
+| Agent defs | `mode: primary` / `mode: subagent` | `opencode/agents/{manager,code,plan,explore,test}.md` (sandbox mirrors: `/sandbox/.opencode/agents/`, `/sandbox/.config/opencode/agents/`) |
 | test agent | `You are the **test** agent` / `agents.test` / any Manager-specified test | `agents/test.md`, `opencode.json` → `agents.test` (`MODEL_EXPLORE`); unit/integration/e2e/lint-as-test/typecheck-as-verify/full or focused; webfetch/websearch for test deps and e2e only |
 | test internet | `webfetch` / `websearch` / test dependencies / e2e | `agents/test.md`, `opencode.json` → `agents.test.permissions` (deps/e2e only — not full explore research) |
 | explore internet | `webfetch` / `websearch` / first-class internet | `agents/explore.md`, `opencode.json` → `agents.explore.permissions` |
@@ -45,13 +47,15 @@ bind-mounted to mirrors (same inode): `.opencode/agents/`,
 | Delta audit (auto) | `audit/delta/complete` | required after code edits; skill `tdd-audit-delta-audit` |
 | Audit plugin | `id: "tdd-audit"` | `packages/tdd-audit` only (do not also list global `./plugins/tdd-audit`) |
 | Scratch tmpfs | `tmp-scratch` | `/sandbox/tmp-scratch` (`driver-config.json`) |
+| Project bind + RO `.git` | `projectBindMount` / `resolveNestedGitBind` / nested RO `.git` | `cli/sandbox.js` (live host bind RW; nested RO `.git` after parent; landlock inject) |
 | Desk overview docs | `Manager loop` / `QUICK` | `opencode/README.md` |
 
-In the openshell sandbox the same trees appear under:
+In the openshell sandbox agent trees appear under (materialize only — not the project bind):
 
-- `/sandbox/<project>/.opencode/agents/`
 - `/sandbox/.config/opencode/agents/` and `…/packages/agent-bus/`
-- `/sandbox/.opencode/agents/` (bind-mounted; same content)
+- `/sandbox/.opencode/agents/` (same content after materialize)
 - `/sandbox/tmp-scratch/` — writable temp; use for downloads, not the project mount
+
+Desk does **not** create or write `/sandbox/<project>/.opencode/` (host project root stays free of desk `.opencode` pollution).
 
 If an anchor string is missing after grep, try web when the goal is external; otherwise report **blocked** with the pattern — never substitute SDK/MCP guesses.
