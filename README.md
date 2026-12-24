@@ -67,11 +67,7 @@ Secrets and model IDs live under XDG config (not in the share tree):
 # or $XDG_CONFIG_HOME/agent-desk/user-env
 ```
 
-Seed (never overwrites credentials already present):
-
-- first `./agent-desk.js` run (or `make seed-user-env`) copies share `user-env.sample` → XDG when missing
-
-Manual copy (checkout):
+Seed manually (CLI does not auto-copy into XDG):
 
 ```bash
 mkdir -p ~/.config/agent-desk

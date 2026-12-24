@@ -18,7 +18,6 @@
 import {
 	createSandbox,
 	deleteSandbox,
-	ensureUserEnvSeed,
 	execOpencode,
 	hasOpenshell,
 	isValidSandboxName,
@@ -110,35 +109,6 @@ async function ensurePrereqs() {
 	}
 }
 
-/**
- * On first run, seed ~/.config/agent-desk/user-env (legacy keys preferred over
- * blank sample). Never overwrites an XDG file that already holds credentials.
- */
-async function ensureUserEnvFirstRun() {
-	try {
-		const result = await ensureUserEnvSeed();
-		if (result.migrated) {
-			console.error(
-				`agent-desk: migrated credentials → ${result.path}` +
-					(result.source ? ` (from ${result.source})` : ""),
-			);
-		} else if (result.seeded) {
-			console.error(
-				`agent-desk: seeded ${result.path}` +
-					(result.source ? ` from ${result.source}` : " from user-env.sample") +
-					` — edit API keys and MODEL_* before agents will load.`,
-			);
-		}
-	} catch (e) {
-		// Share root may be unresolved; createSandbox will surface a clearer error.
-		console.error(
-			`agent-desk: could not seed user-env: ${
-				e instanceof Error ? e.message : String(e)
-			}`,
-		);
-	}
-}
-
 async function runConnect(name) {
 	if (!isValidSandboxName(name)) {
 		console.error(
@@ -148,7 +118,6 @@ async function runConnect(name) {
 	}
 
 	await ensurePrereqs();
-	await ensureUserEnvFirstRun();
 
 	let exists;
 	try {
@@ -184,7 +153,6 @@ async function runLaunch(pathArg, keep, forceRebuild = false) {
 	}
 
 	await ensurePrereqs();
-	await ensureUserEnvFirstRun();
 
 	let absolutePath;
 	try {
