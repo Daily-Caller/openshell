@@ -558,7 +558,7 @@ export function buildMaterializeOpenCodeScript() {
 		// (that path is the live host project bind and must stay untouched).
 		'mkdir -p "$CFG" /sandbox/.opencode',
 		'if [ -d "$SHARE" ]; then',
-		'  for item in agents plugins themes skills prompts instructions packages opencode.json cli.json .gitignore; do',
+		'  for item in agents plugins themes skills prompts instructions packages opencode.json cli.json *.md .gitignore; do',
 		'    if [ -e "$SHARE/$item" ]; then',
 		'      rm -rf "$CFG/$item"',
 		'      cp -a "$SHARE/$item" "$CFG/$item"',
