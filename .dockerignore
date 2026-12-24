@@ -1,0 +1,6 @@
+# Deny-by-default build context: only paths the Dockerfile COPYs.
+# opencode/ and user-env are runtime-only (materialize/mounts), never image layers.
+*
+!policy.yaml
+!skills/
+!skills/**
