@@ -270,7 +270,7 @@ network_policies:
       # Apex (2-label) hosts are not matched by **.*.* (3+ labels only); list jsr.io explicitly rather than broadening the wildcard.
       - { host: jsr.io, port: 443 }
       - { host: jsr.io, port: 80 }
-      - { host: github.com, port: 443 }
+      - { host: github.com, port: 443, access: full }
       - { host: registry.npmjs.org, port: 443, protocol: rest, enforcement: enforce, access: full, allow_encoded_slash: true }
       - { host: registry.npmjs.org, port: 80, protocol: rest, enforcement: enforce, access: full, allow_encoded_slash: true }
       - { host: dailycaller.com, port: 443 }
