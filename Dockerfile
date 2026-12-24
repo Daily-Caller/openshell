@@ -66,6 +66,7 @@ RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && \
     apt-get install -y --no-install-recommends \
         build-essential \
         cmake \
+        ninja-build \
         git \
         nodejs=22.22.1-1nodesource1 \
         vim-tiny \
