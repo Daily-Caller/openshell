@@ -18,7 +18,6 @@ export {
 	envForceRebuild,
 	resolveSandboxImage,
 	configDir,
-	ensureUserEnvSeed,
 	resolveShareRoot,
 	resolveUserEnvPath,
 	sharePath,

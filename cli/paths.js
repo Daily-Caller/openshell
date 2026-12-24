@@ -217,7 +217,7 @@ export async function sharePath(...parts) {
 }
 
 /**
- * Legacy repo/share-root user-env (gitignored). Used only for migration.
+ * Legacy repo/share-root user-env (gitignored). Read-only resolve for older checkouts.
  * @returns {Promise<string | null>}
  */
 async function legacyUserEnvPath() {
@@ -261,6 +261,7 @@ export async function userEnvHasCredentials(path) {
  * legacy share-root/user-env for older dev checkouts (and when XDG is an empty
  * sample seed that would shadow real keys). When missing, `path` is still the
  * canonical XDG location so callers can point users at the agent-desk config path.
+ * Does not create, copy, or migrate files into XDG.
  *
  * @returns {Promise<{ path: string, missing: boolean, legacy: boolean }>}
  */
@@ -291,111 +292,6 @@ export async function resolveUserEnvPath() {
  */
 export async function userEnvSamplePath() {
 	return await sharePath("user-env.sample");
-}
-
-/**
- * @param {string} dest
- * @param {string} source
- */
-async function copyUserEnvFile(dest, source) {
-	await Deno.copyFile(source, dest);
-	try {
-		await Deno.chmod(dest, 0o600);
-	} catch {
-		// chmod may fail on some FS; non-fatal
-	}
-}
-
-/**
- * First-run / install helper: ensure XDG config dir exists and seed
- * ~/.config/agent-desk/user-env.
- *
- * Order when XDG is missing:
- *   1. legacy share/repo user-env (preserves existing API keys)
- *   2. share user-env.sample (empty KEY_* placeholders)
- *
- * If XDG already exists but has no KEY_* values and legacy still has keys,
- * migrate legacy → XDG once (repairs the empty-sample seed that shadows keys).
- * Never overwrites an XDG file that already holds credentials.
- *
- * @returns {Promise<{ path: string, seeded: boolean, migrated: boolean, missing: boolean, source: string | null }>}
- */
-export async function ensureUserEnvSeed() {
-	const dest = userEnvPath();
-	const legacy = await legacyUserEnvPath();
-
-	try {
-		await Deno.mkdir(configDir(), { recursive: true });
-	} catch (e) {
-		if (!(e instanceof Deno.errors.AlreadyExists)) {
-			throw e;
-		}
-	}
-
-	if (await isFile(dest)) {
-		// Repair: empty sample seed left KEY_*= blank while legacy still has keys.
-		if (
-			!(await userEnvHasCredentials(dest)) &&
-			legacy &&
-			(await userEnvHasCredentials(legacy))
-		) {
-			await copyUserEnvFile(dest, legacy);
-			return {
-				path: dest,
-				seeded: false,
-				migrated: true,
-				missing: false,
-				source: legacy,
-			};
-		}
-		return {
-			path: dest,
-			seeded: false,
-			migrated: false,
-			missing: false,
-			source: null,
-		};
-	}
-
-	// Prefer legacy keys over blank sample on first seed.
-	if (legacy) {
-		await copyUserEnvFile(dest, legacy);
-		return {
-			path: dest,
-			seeded: true,
-			migrated: true,
-			missing: false,
-			source: legacy,
-		};
-	}
-
-	/** @type {string | null} */
-	let sample = null;
-	try {
-		sample = await userEnvSamplePath();
-		if (!(await isFile(sample))) sample = null;
-	} catch {
-		sample = null;
-	}
-
-	if (!sample) {
-		return {
-			path: dest,
-			seeded: false,
-			migrated: false,
-			missing: true,
-			source: null,
-		};
-	}
-
-	await copyUserEnvFile(dest, sample);
-	return {
-		path: dest,
-		seeded: true,
-		migrated: false,
-		missing: false,
-		source: sample,
-	};
 }
 
 /**
