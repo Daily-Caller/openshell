@@ -292,6 +292,7 @@ network_policies:
       - { path: /usr/bin/cmake }
       - { path: /usr/bin/gmake }
       - { path: /usr/bin/make }
+      - { path: /usr/bin/ninja }
       - { path: /usr/bin/node }
       - { path: /usr/bin/npm }
       - { path: /usr/bin/npx }
