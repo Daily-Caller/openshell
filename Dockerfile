@@ -52,7 +52,8 @@ RUN groupadd -r supervisor && useradd -r -g supervisor -s /usr/sbin/nologin supe
 # Developer tools
 FROM system AS devtools
 
-# Node.js 22 + build toolchain (needed by npm packages with native addons).
+# Node.js 22 + build toolchain (build-essential, cmake; needed by npm
+# packages with native addons and C/C++ builds).
 # Pin to a specific patch version for reproducible builds.
 # CVE-2026-21637, CVE-2025-59466, CVE-2025-59465, CVE-2025-55131 affect
 # Node.js <= 22.22.1. Update to 22.23.0+ when a patched release ships.
@@ -64,6 +65,7 @@ FROM system AS devtools
 RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && \
     apt-get install -y --no-install-recommends \
         build-essential \
+        cmake \
         git \
         nodejs=22.22.1-1nodesource1 \
         vim-tiny \
